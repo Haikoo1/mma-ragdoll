@@ -38,6 +38,15 @@ var intent := FighterIntent.new()
 var mode := Mode.ACTIVE
 var yaw := 0.0
 var look_at_target: Node3D       # se houver, o lutador encara
+var opponent: Fighter
+var damage := DamageModel.new()
+var stamina := Stamina.new()
+var technique: StringName = &""    # golpe em andamento
+var _frame := 0.0                 # frame 60 Hz do golpe
+var _connected := false
+var _data := {}                   # dados do golpe em andamento
+var touched_arm := false
+var guard_down := false           # bracos soltos ao lado (boneco de treino)
 
 var _time := 0.0                 # tempo no modo atual
 var _home := Vector3.ZERO        # centro desejado no chao
@@ -78,14 +87,14 @@ func push(impulse: Vector3) -> void:
 		ragdoll.bodies[n].apply_central_impulse(impulse * ragdoll.bodies[n].mass / m)
 
 ## Golpe recebido: impulso no corpo e enfraquecimento so da cadeia atingida.
-func apply_hit(body: String, impulse: Vector3) -> void:
+func apply_hit(body: String, impulse: Vector3, force := -1.0) -> void:
 	ragdoll.bodies[body].apply_central_impulse(impulse)
 	if mode != Mode.ACTIVE and mode != Mode.REACT:
 		return
 	ragdoll.set_strength(1.0, _react_chain)
 	_react_chain = CHAINS[body]
 	_enter(Mode.REACT)
-	ragdoll.set_strength(clampf(1.0 - impulse.length() / 12.0, 0.25, 0.8), _react_chain)
+	ragdoll.set_strength(clampf(1.0 - (impulse.length() / 12.0 if force < 0.0 else force / 30.0), 0.25, 0.8), _react_chain)
 
 ## Cambaleio: todos os musculos fracos, sem obedecer ordem de andar, so passos de recuperacao.
 func stagger(seconds: float) -> void:
@@ -103,6 +112,8 @@ func release() -> void:
 		_enter(Mode.ACTIVE)
 
 func knock_out() -> void:
+	if mode == Mode.KO:
+		return
 	_enter(Mode.KO)
 
 func _enter(m: Mode) -> void:
@@ -115,6 +126,10 @@ func _physics_process(dt: float) -> void:
 	if ragdoll == null:
 		return
 	_time += dt
+	stamina.tick(dt)
+	damage.tick(dt)
+	if mode != Mode.ACTIVE and mode != Mode.REACT:
+		technique = &""
 	ragdoll.assist_force = 0.0
 	ragdoll.assist_torque = 0.0
 	match mode:
@@ -182,6 +197,9 @@ func _standing(dt: float) -> void:
 	else:
 		_fade_strength(1.0, dt)
 
+	for s in ["l", "r"]:
+		if damage.leg_strength(s) < 1.0:
+			ragdoll.set_strength(snappedf(_strength * damage.leg_strength(s), 0.05), ["thigh_" + s, "shin_" + s, "foot_" + s])
 	if look_at_target:
 		var d := look_at_target.global_position - ragdoll.com()
 		yaw = lerp_angle(yaw, atan2(-d.x, -d.z), 4.0 * dt)
@@ -193,12 +211,12 @@ func _standing(dt: float) -> void:
 	var d := 0.0
 	if not sup.is_empty():
 		d = Balance.dist_to_poly(cp, sup.hull)
-	var state := Balance.classify(d, 0.33, ragdoll.tilt_deg())
+	var state := Balance.classify(d if technique == &"" else 0.0, 0.33, ragdoll.tilt_deg())
 	if state == Balance.State.FALL or com.y < 0.6:
 		_enter(Mode.FALL)
 		return
 
-	var order := intent.move if mode in [Mode.ACTIVE, Mode.REACT] else Vector2.ZERO
+	var order := intent.move if mode in [Mode.ACTIVE, Mode.REACT] and technique == &"" else Vector2.ZERO
 	var move := _basis() * Vector3(order.x, 0, -order.y) * walk_speed
 	_walk_t = 1.0 if order != Vector2.ZERO else maxf(_walk_t - dt, 0.0)
 	_home += move * dt
@@ -208,7 +226,10 @@ func _standing(dt: float) -> void:
 	if state == Balance.State.STEP and order == Vector2.ZERO:
 		_home = _home.lerp(Vector3(cp.x, 0, cp.y), cp_follow * dt)
 	_home = flat + (_home - flat).limit_length(home_leash)
-	_step_feet(dt, move)
+	if technique == &"":
+		_step_feet(dt, move)
+	else:
+		_walk_t = 1.0
 
 	# pose: pernas por IK a partir da pelve desejada, o resto em guarda
 	var pelvis: RigidBody3D = ragdoll.bodies["pelvis"]
@@ -222,6 +243,7 @@ func _standing(dt: float) -> void:
 			foot = _swing_from.lerp(_swing_to, smoothstep(0.0, 1.0, u))
 			foot.y += sin(u * PI) * STEP_HEIGHT
 		PoseLibrary.leg_ik(pose, s, hip_frame, foot, yaw)
+	_combat_pose(pose, hip_frame, dt)
 	ragdoll.target = pose
 	ragdoll.drive(pose, dt)
 
@@ -297,3 +319,86 @@ func _get_up(dt: float) -> void:
 			_enter(Mode.ACTIVE)
 		else:
 			_enter(Mode.FALL)
+
+## Comeca um golpe se o lutador estiver livre.
+func attack(tech: StringName, level := -1, side := "") -> bool:
+	if not Techniques.DATA.has(tech) or technique != &"" or mode != Mode.ACTIVE:
+		return false
+	_data = Techniques.DATA[tech].duplicate()
+	if level >= 0:
+		_data.level = level if _data.limb == "leg" else mini(level, 1)
+	if side != "":
+		_data.side = side
+	technique = tech
+	_frame = 0.0
+	_connected = false
+	touched_arm = false
+	stamina.spend(Techniques.DATA[tech].cost)
+	return true
+
+func can_hit() -> bool:
+	if technique == &"" or _connected or mode not in [Mode.ACTIVE, Mode.REACT]:
+		return false
+	var d := _data
+	return _frame >= d.startup - 5 and _frame <= d.startup + d.active + 3
+
+func mark_hit() -> void:
+	_connected = true
+
+## Aberto para contra-golpe: no meio do proprio golpe, fora da janela ativa.
+func is_open() -> bool:
+	if technique == &"":
+		return false
+	var d := _data
+	return _frame < d.startup or _frame > d.startup + d.active
+
+func striking_bodies() -> Array:
+	var d := _data
+	var names := ["hand_", "farm_"] if d.limb == "arm" else ["foot_", "shin_"]
+	return names.map(func(n): return ragdoll.bodies[n + d.side])
+
+func receive_hit(body: String, region: String, impulse: Vector3, j: float, quality: float) -> float:
+	if mode == Mode.KO:   # apagado: so a fisica do golpe
+		ragdoll.bodies[body].apply_central_impulse(impulse)
+		return 0.0
+	var dmg := damage.apply(region, j, quality)
+	technique = &"" if region == "head" else technique   # golpe na cabeca interrompe
+	if damage.knocked_out:
+		ragdoll.bodies[body].apply_central_impulse(impulse)
+		knock_out()
+		return dmg
+	apply_hit(body, impulse, j)
+	if damage.body >= 100.0:
+		damage.body = 40.0
+		_enter(Mode.FALL)
+	elif damage.stunned():
+		stagger(1.2)
+	return dmg
+
+func _aim_point() -> Vector3:
+	var d := _data
+	var body: String = ["head", "chest", "thigh_l" if d.side == "r" else "thigh_r"][d.level]
+	if opponent:
+		return opponent.ragdoll.bodies[body].global_position
+	var height: float = [1.6, 1.3, 0.65][d.level]
+	var at := ragdoll.bodies["pelvis"].global_position as Vector3
+	return Vector3(at.x, height, at.z) - _basis().z * 0.8
+
+## Aplica golpe ou bloqueio por cima da pose de locomocao.
+func _combat_pose(pose: Dictionary, root: Transform3D, dt: float) -> void:
+	if technique != &"":
+		var d := _data
+		_frame += dt * 60.0 * stamina.factor()
+		if _frame >= d.startup + d.active + d.recovery:
+			technique = &""
+		elif d.limb == "arm":
+			Strike.arm(pose, technique, d, _frame, root, _aim_point())
+		else:
+			Strike.leg(pose, d, _frame, root, _aim_point(), yaw)
+	elif guard_down:
+		pose["uarm_r"] = PoseLibrary.q(0, 65)
+		pose["uarm_l"] = PoseLibrary.q(0, -65)
+		pose["farm_r"] = PoseLibrary.q(10)
+		pose["farm_l"] = PoseLibrary.q(10)
+	elif intent.defense != FighterIntent.Defense.NONE:
+		Strike.block(pose, intent.defense == FighterIntent.Defense.BLOCK_HIGH)

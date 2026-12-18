@@ -52,9 +52,10 @@ func _add_body(n: String, layer: int, mask: int) -> void:
 	b.linear_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
 	b.angular_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
 	b.angular_damp = 0.05
-	if n.begins_with("foot"):
+	if n.begins_with("foot") or n.begins_with("shin") or n.begins_with("hand") or n.begins_with("farm"):
 		b.contact_monitor = true
-		b.max_contacts_reported = 4
+		b.max_contacts_reported = 6
+	if n.begins_with("foot"):
 		var mat := PhysicsMaterial.new()
 		mat.friction = 1.0
 		b.physics_material_override = mat

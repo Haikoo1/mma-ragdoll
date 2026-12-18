@@ -40,3 +40,18 @@ func test_distancia_ao_poligono_de_apoio() -> void:
 	var quad := Geometry2D.convex_hull(PackedVector2Array([Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]))
 	eq(Balance.dist_to_poly(Vector2(0.5, 0.5), quad), 0.0)
 	check(absf(Balance.dist_to_poly(Vector2(1.3, 0.5), quad) - 0.3) < 0.001, "distancia errada")
+
+func test_ik_do_braco_coloca_o_punho_no_alvo() -> void:
+	var root := Transform3D(Basis(Vector3.UP, 0.4), Vector3(0, 0.93, 0))
+	for side in ["r", "l"]:
+		var x := 0.22 if side == "r" else -0.22
+		for off in [Vector3(0, 0, -0.55), Vector3(0.05, 0.15, -0.45), Vector3(-0.1, -0.3, -0.4), Vector3(0.15, -0.1, -0.3)]:
+			var pose := PoseLibrary.guard()
+			var t := PoseLibrary.fk(pose, root)
+			var chest: Transform3D = t["chest"]
+			var ombro: Vector3 = chest * (Vector3(x, 1.45, 0) - Vector3(0, 1.37, 0))
+			var alvo: Vector3 = ombro + root.basis * off
+			PoseLibrary.arm_ik(pose, side, chest, alvo)
+			t = PoseLibrary.fk(pose, root)
+			var punho: Vector3 = t["farm_" + side] * Vector3(0, -0.13, 0)
+			check(punho.distance_to(alvo) < 0.03, "%s erro %f em %s" % [side, punho.distance_to(alvo), off])

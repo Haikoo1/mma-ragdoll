@@ -4,6 +4,8 @@ extends RefCounted
 
 const THIGH := 0.41
 const SHIN := 0.41
+const UPPER := 0.31
+const FORE := 0.26
 
 static func q(flex: float, lateral := 0.0, twist := 0.0, axis := "down") -> Quaternion:
 	var t: Vector3 = {"up": Vector3.UP, "down": Vector3.DOWN, "fwd": Vector3.FORWARD}[axis]
@@ -80,6 +82,19 @@ static func stand_height(pose: Dictionary) -> float:
 			for sz in [-1.0, 1.0]:
 				low = minf(low, (t[f] * Vector3(sx * half.x, -half.y, sz * half.z)).y)
 	return -low
+
+## Escreve ombro e cotovelo para o punho chegar em `target`.
+static func arm_ik(pose: Dictionary, side: String, chest: Transform3D, target: Vector3) -> void:
+	var shoulder: Vector3 = chest * (RigSpec.JOINTS["uarm_" + side][1] - RigSpec.BODIES["chest"][2])
+	var v: Vector3 = chest.basis.inverse() * (target - shoulder)
+	var r := clampf(v.length(), 0.15, UPPER + FORE - 0.003)
+	var u := v.normalized()
+	var elbow := PI - acos(clampf((UPPER * UPPER + FORE * FORE - r * r) / (2.0 * UPPER * FORE), -1.0, 1.0))
+	var alpha := acos(clampf((UPPER * UPPER + r * r - FORE * FORE) / (2.0 * UPPER * r), -1.0, 1.0))
+	var lat := asin(clampf(u.x / cos(alpha), -1.0, 1.0))
+	var flex := atan2(-u.z, -u.y) - atan2(sin(alpha), cos(lat) * cos(alpha))
+	pose["uarm_" + side] = q(rad_to_deg(clampf(wrapf(flex, -PI, PI), deg_to_rad(-110), deg_to_rad(110))), rad_to_deg(clampf(lat, -PI / 2.0, PI / 2.0)))
+	pose["farm_" + side] = q(rad_to_deg(minf(elbow, deg_to_rad(145))))
 
 ## Escreve quadril, joelho e tornozelo para o tornozelo chegar em `target`, pe plano.
 static func leg_ik(pose: Dictionary, side: String, pelvis: Transform3D, target: Vector3, yaw: float) -> void:
