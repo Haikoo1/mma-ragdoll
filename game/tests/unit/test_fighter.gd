@@ -151,3 +151,28 @@ func test_apoio_so_conta_o_chao() -> void:
 	check(f._support().is_empty(), "contou o adversario como chao")
 	f.free()
 	outro.free()
+
+func test_empurrao_medio_cambaleia_e_se_recupera() -> void:
+	var f := await setup()
+	f.stagger(1.0)
+	eq(f.mode, Fighter.Mode.STAGGER)
+	await physics_frames(12)
+	check(f.ragdoll.strength_of("thigh_r") < 0.9, "musculos nao enfraqueceram")
+	await physics_frames(360)
+	eq(f.mode, Fighter.Mode.ACTIVE, "nao saiu do cambaleio")
+	eq(f.ragdoll.strength_of("thigh_r"), 1.0)
+	done(f)
+
+func test_agarrado_nao_anda_e_solta() -> void:
+	var f := await setup()
+	f.grab()
+	var de := f.ragdoll.com()
+	f.intent.move = Vector2(0, 1)
+	await physics_frames(240)
+	eq(f.mode, Fighter.Mode.GRABBED)
+	check(f.ragdoll.com().distance_to(de) < 0.25, "andou agarrado %f" % f.ragdoll.com().distance_to(de))
+	f.intent.move = Vector2.ZERO
+	f.release()
+	await physics_frames(60)
+	eq(f.mode, Fighter.Mode.ACTIVE)
+	done(f)

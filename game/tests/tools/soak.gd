@@ -14,6 +14,9 @@ func _run() -> void:
 	for k in 2:
 		var f := Fighter.new()
 		a.add_child(f)
+		if OS.get_cmdline_user_args().size() > 2:
+			for kv in OS.get_cmdline_user_args()[2].split(" ", false):
+				f.set(kv.get_slice("=", 0), float(kv.get_slice("=", 1)))
 		f.spawn(Vector3(0, 0, 1.2 - 2.4 * k), PI * k, 2 if k == 0 else 4, 5 if k == 0 else 3)
 		fs.append(f)
 	fs[0].look_at_target = fs[1].ragdoll.bodies["pelvis"]

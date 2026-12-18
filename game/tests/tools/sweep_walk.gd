@@ -21,14 +21,17 @@ func _run() -> void:
 		var fell := false
 		var vmax := 0.0
 		f.intent.move = dir
+		var d3 := 0.0
 		for i in 960:
+			if i == 360:
+				d3 = (f.ragdoll.com() - from).dot(Vector3(dir.x, 0, -dir.y))
 			if i == 720:
 				f.intent.move = Vector2.ZERO
 			await physics_frame
 			vmax = maxf(vmax, Vector2(f.ragdoll.com_velocity().x, f.ragdoll.com_velocity().z).length())
 			fell = fell or f.mode == Fighter.Mode.FALL
 		var d := (f.ragdoll.com() - from).dot(Vector3(dir.x, 0, -dir.y))
-		line += " | %s d=%.2f vmax=%.2f %s" % [dir, d, vmax, "CAIU" if fell else "ok"]
+		line += " | %s d3=%.2f d=%.2f vmax=%.2f %s" % [dir, d3, d, vmax, "CAIU" if fell else "ok"]
 		a.free()
 	for p in [Vector3(0, 0, 1), Vector3(0, 0, -1), Vector3(1, 0, 0), Vector3(-1, 0, 0)]:
 		var a := Arena.new()

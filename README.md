@@ -1,22 +1,19 @@
 # MMA Ragdoll
 
-Jogo 3D de MMA com active ragdoll, em Godot 4.8.
+Jogo 3D de MMA em que o corpo do lutador é físico o tempo todo: os músculos são motores nas juntas, e cada golpe, empurrão ou queda é resolvido pela simulação, sem trocar para um ragdoll só na hora de cair.
 
-- `game/`: o jogo.
-- `tools/test.ps1`: roda os testes headless.
-- `p0_spike/`: protótipo DESCARTÁVEL de física do P0, não é a base do jogo.
+## Onde está hoje
 
-Testes:
+- O lutador fica de pé em guarda, anda em volta do adversário, aguenta empurrões, cai e levanta sozinho.
+- Há uma arena simples com o seu lutador e um boneco.
+- Os golpes ainda não causam efeito; é o próximo passo.
 
-```powershell
-powershell -File tools\test.ps1
-```
+É um protótipo: o visual é de blocos e não há menu, som nem adversário com inteligência.
 
-A documentação fica no vault do Obsidian, em `Projetos/MMA-Ragdoll/`.
+## Feito com
 
+Godot 4.8 com a física Jolt, em GDScript.
 
-Comece por `Status.md`.
+## Controles
 
-## Jogar (P2)
-
-Abrir `game/` no Godot 4.8 e rodar. WASD anda, F1 empurra o seu lutador, F2 empurra o boneco, F3 nocauteia o boneco, R reinicia. Golpes ainda nao tem efeito.
+WASD anda. F1 empurra o seu lutador, F2 empurra o boneco, F3 nocauteia o boneco e R reinicia.

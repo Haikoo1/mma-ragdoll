@@ -2,23 +2,27 @@
 class_name Fighter
 extends Node3D
 
-enum Mode { ACTIVE, REACT, FALL, GETUP, KO }
+enum Mode { ACTIVE, REACT, FALL, GETUP, KO, STAGGER, GRABBED }
 
 # locomocao (ajustados por varredura medida, ver tests/tools/sweep_walk.gd)
-var walk_speed := 0.3            # m/s
+var walk_speed := 0.5            # m/s
 var step_time := 0.16
 var step_err := 0.06             # pe fora do lugar que dispara um passo, m
 var step_lead := 1.0             # quanto a passada antecipa a velocidade
 var vel_gain := 900.0            # N por m/s de erro
 var home_leash := 0.14           # quanto o centro desejado foge do corpo, m
 var cp_follow := 8.0            # quanto o centro desejado persegue o ponto de captura (empurrao)
+var fade_dist := 2.0            # a que distancia do apoio a ajuda zera, andando
+var h_max := 0.25               # teto de ajuda horizontal, fracao do peso
+var getup_time := 2.4           # duracao da levantada, s
+var down_time := 1.2             # deitado antes de levantar, s
+var getup_over := 900.0          # N por m de pelve fora dos pes
+var getup_over_max := 0.25       # teto disso, fracao do peso
 const STEP_HEIGHT := 0.09
 const ANKLE_Y := 0.09
 # posicao de guarda dos pes no referencial do lutador (x direita, z atras)
 const STANCE := {"l": Vector3(-0.16, 0, -0.13), "r": Vector3(0.16, 0, 0.13)}
 const REACT_TIME := 0.5
-const DOWN_TIME := 1.2           # deitado antes de levantar
-const GETUP_TIME := 2.4
 const MAX_FORCE := 0.7           # teto de forca externa, fracao do peso
 const MAX_TORQUE := 300.0        # teto de torque externo, Nm
 const CHAINS := {
@@ -45,7 +49,9 @@ var _swing_t := 0.0
 var _last_swing := "r"
 var _guard_h := 0.0
 var _react_chain: Array = []
-var _getup_from := Vector3.ZERO
+var _stagger_time := 0.0
+var _strength := 1.0
+var _walk_t := 0.0              # > 0 andando ou freando: valem os limites de caminhada
 
 func spawn(pos: Vector3, p_yaw: float, layer: int, mask: int) -> void:
 	yaw = p_yaw
@@ -62,6 +68,8 @@ func spawn(pos: Vector3, p_yaw: float, layer: int, mask: int) -> void:
 
 ## Empurrao: impulso repartido no tronco pela massa.
 func push(impulse: Vector3) -> void:
+	if impulse.length() >= 80.0:
+		stagger(1.0)
 	var parts := ["abdomen", "chest", "head"]
 	var m := 0.0
 	for n in parts:
@@ -79,10 +87,27 @@ func apply_hit(body: String, impulse: Vector3) -> void:
 	_enter(Mode.REACT)
 	ragdoll.set_strength(clampf(1.0 - impulse.length() / 12.0, 0.25, 0.8), _react_chain)
 
+## Cambaleio: todos os musculos fracos, sem obedecer ordem de andar, so passos de recuperacao.
+func stagger(seconds: float) -> void:
+	if mode in [Mode.ACTIVE, Mode.REACT, Mode.STAGGER]:
+		_stagger_time = seconds
+		_enter(Mode.STAGGER)
+
+## Agarrado (o grappling em si e do P5): preso no lugar, musculos parcialmente cedidos.
+func grab() -> void:
+	if mode in [Mode.ACTIVE, Mode.REACT, Mode.STAGGER]:
+		_enter(Mode.GRABBED)
+
+func release() -> void:
+	if mode == Mode.GRABBED:
+		_enter(Mode.ACTIVE)
+
 func knock_out() -> void:
 	_enter(Mode.KO)
 
 func _enter(m: Mode) -> void:
+	if m == Mode.ACTIVE and mode in [Mode.GETUP, Mode.REACT]:
+		_strength = 1.0
 	mode = m
 	_time = 0.0
 
@@ -93,13 +118,12 @@ func _physics_process(dt: float) -> void:
 	ragdoll.assist_force = 0.0
 	ragdoll.assist_torque = 0.0
 	match mode:
-		Mode.ACTIVE, Mode.REACT:
+		Mode.ACTIVE, Mode.REACT, Mode.STAGGER, Mode.GRABBED:
 			_standing(dt)
 		Mode.FALL:
 			ragdoll.set_strength(0.3)
 			ragdoll.drive(PoseLibrary.falling(), dt)
-			if _time > DOWN_TIME and ragdoll.com_velocity().length() < 0.6:
-				_getup_from = ragdoll.com()
+			if _time > down_time and ragdoll.com_velocity().length() < 0.6:
 				_enter(Mode.GETUP)
 		Mode.GETUP:
 			_get_up(dt)
@@ -149,8 +173,14 @@ func _standing(dt: float) -> void:
 		ragdoll.set_strength(1.0 if u >= 1.0 else move_toward(from, 1.0, dt / REACT_TIME), _react_chain)
 		if u >= 1.0:
 			_enter(Mode.ACTIVE)
+	elif mode == Mode.STAGGER:
+		_fade_strength(0.6 if _time < _stagger_time else 1.0, dt)
+		if _time >= _stagger_time and ragdoll.strength_of("thigh_r") >= 1.0:
+			_enter(Mode.ACTIVE)
+	elif mode == Mode.GRABBED:
+		_fade_strength(0.7, dt)
 	else:
-		ragdoll.set_strength(1.0)
+		_fade_strength(1.0, dt)
 
 	if look_at_target:
 		var d := look_at_target.global_position - ragdoll.com()
@@ -168,12 +198,14 @@ func _standing(dt: float) -> void:
 		_enter(Mode.FALL)
 		return
 
-	var move := _basis() * Vector3(intent.move.x, 0, -intent.move.y) * walk_speed
+	var order := intent.move if mode in [Mode.ACTIVE, Mode.REACT] else Vector2.ZERO
+	var move := _basis() * Vector3(order.x, 0, -order.y) * walk_speed
+	_walk_t = 1.0 if order != Vector2.ZERO else maxf(_walk_t - dt, 0.0)
 	_home += move * dt
 	# a casa nao foge do corpo; empurrado, ela acompanha o ponto de captura
 	var flat := Vector3(com.x, 0, com.z)
 	# so parado: andando, o ponto de captura fica a frente por definicao e perseguir dispara o corpo
-	if state == Balance.State.STEP and intent.move == Vector2.ZERO:
+	if state == Balance.State.STEP and order == Vector2.ZERO:
 		_home = _home.lerp(Vector3(cp.x, 0, cp.y), cp_follow * dt)
 	_home = flat + (_home - flat).limit_length(home_leash)
 	_step_feet(dt, move)
@@ -195,11 +227,16 @@ func _standing(dt: float) -> void:
 
 	if not sup.is_empty():
 		var weight := ragdoll.total_mass * Balance.G
-		var fade := clampf(1.0 - d / 0.5, 0.0, 1.0)
+		var fade := clampf(1.0 - d / (fade_dist if _walk_t > 0.0 else 0.5), 0.0, 1.0)
 		var fy := clampf((_guard_h - pelvis.global_position.y) * 2500.0 - vel.y * 250.0, 0.0, MAX_FORCE * weight * 0.8)
 		var h := Vector2(want.x - com.x, want.z - com.z) * 700.0 + Vector2(move.x - vel.x, move.z - vel.z) * vel_gain
-		h = h.limit_length(0.18 * weight)
+		h = h.limit_length((h_max if _walk_t > 0.0 else 0.18) * weight)
 		ragdoll.assist((Vector3(h.x, fy, h.y) * fade).limit_length(MAX_FORCE * weight), fade, yaw, MAX_TORQUE, pose)
+
+## Rampa de forca de todos os musculos, em degraus de 0.05 para nao reescrever as juntas a cada tick.
+func _fade_strength(to: float, dt: float) -> void:
+	_strength = move_toward(_strength, to, 2.0 * dt)
+	ragdoll.set_strength(snappedf(_strength, 0.05))
 
 func _step_feet(dt: float, move: Vector3) -> void:
 	if _swing != "":
@@ -228,7 +265,7 @@ func _step_feet(dt: float, move: Vector3) -> void:
 
 ## Levantada: encolhe, poe os pes por baixo e sobe, com ajuda externa limitada.
 func _get_up(dt: float) -> void:
-	var u := clampf(_time / GETUP_TIME, 0.0, 1.0)
+	var u := clampf(_time / getup_time, 0.0, 1.0)
 	var pose := PoseLibrary.crouch()
 	if u > 0.5:
 		var w := smoothstep(0.5, 1.0, u)
@@ -244,9 +281,9 @@ func _get_up(dt: float) -> void:
 	var h := lerpf(0.3, _guard_h, smoothstep(0.1, 0.9, u))
 	var fy := clampf((h - pelvis.global_position.y) * 3000.0 - pelvis.linear_velocity.y * 350.0, 0.0, MAX_FORCE * weight * 0.98)
 	var feet: Vector3 = (ragdoll.bodies["foot_r"].global_position + ragdoll.bodies["foot_l"].global_position) * 0.5
-	var over := Vector2(feet.x - pelvis.global_position.x, feet.z - pelvis.global_position.z) * 400.0 \
+	var over := Vector2(feet.x - pelvis.global_position.x, feet.z - pelvis.global_position.z) * getup_over \
 			- Vector2(pelvis.linear_velocity.x, pelvis.linear_velocity.z) * 150.0
-	over = over.limit_length(0.15 * weight)
+	over = over.limit_length(getup_over_max * weight)
 	var ramp := clampf(u * 4.0, 0.0, 1.0)
 	ragdoll.assist((Vector3(over.x, fy, over.y) * ramp).limit_length(MAX_FORCE * weight), ramp, yaw, MAX_TORQUE, pose)
 
