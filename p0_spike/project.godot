@@ -1,0 +1,12 @@
+; P0: protótipo DESCARTÁVEL. Não é a base do jogo.
+config_version=5
+
+[application]
+config/name="p0_spike"
+run/main_scene="res://main.tscn"
+
+[physics]
+3d/physics_engine="Jolt Physics"
+common/physics_ticks_per_second=120
+jolt_physics_3d/simulation/velocity_steps=16
+jolt_physics_3d/simulation/position_steps=4
