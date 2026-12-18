@@ -1,19 +1,25 @@
-## Arena com o jogador e um boneco de treino.
-## Argumento "-- shot" salva uma captura em user://arena.png e fecha.
+## A luta na tela: voce (azul) contra a IA. Argumento "-- shot" salva uma captura e fecha.
 extends Node3D
 
-const HELP := "WASD anda | J jab | I direto | Shift+J gancho | K/L chutes (Ctrl: corpo, Shift+Ctrl: perna)
-Espaco bloqueia (para tras: baixo) | F1 empurra voce | F2 empurra o boneco | F3 nocaute | F4 boneco ataca | R reinicia"
+const HELP := "WASD anda | J jab | I direto | Shift+J gancho | K/L chutes (Ctrl corpo, Shift+Ctrl perna) | Espaco bloqueia
+1 boxeador  2 chutador  3 pressao  4 contra-golpeador  0 boneco parado | R recomeca"
+const KEYS := {KEY_1: "boxeador", KEY_2: "chutador", KEY_3: "pressao", KEY_4: "contra-golpeador", KEY_0: ""}
 
+static var style := "boxeador"   # adversario; "" = boneco parado. Sobrevive ao recomeco.
+const NAMES := {&"jab": "jab", &"cross": "direto", &"hook": "gancho", &"low_kick": "chute baixo", &"mid_kick": "chute medio", &"high_kick": "chute alto"}
+
+var fight: Match
 var player: Fighter
 var dummy: Fighter
-var dummy_attacks := false
 
+var _brain: Brain
 var _clock := SimClock.new()
 var _mapper := InputMapper.new()
-var _rng := SimRng.new(1)
 var _cam := Camera3D.new()
-var _label := Label.new()
+var _top := Label.new()
+var _help := Label.new()
+var _banner := Label.new()
+var _bars: Array = []            # por lutador: {cabeca, corpo, pernas, explosao}
 var _last := ""
 
 func _ready() -> void:
@@ -22,32 +28,70 @@ func _ready() -> void:
 	_cam.fov = 50
 	add_child(_cam)
 	_cam.look_at_from_position(Vector3(3.6, 2.1, 1.2), Vector3(0, 0.9, 0))
-	_label.position = Vector2(16, 12)
-	add_child(_label)
+	_build_hud()
 	await get_tree().physics_frame   # ver ActiveRagdoll.build
-	player = _spawn(Vector3(0, 0, 0.45), 0.0, 2, 5)
-	dummy = _spawn(Vector3(0, 0, -0.45), PI, 4, 3)
-	player.look_at_target = dummy.ragdoll.bodies["pelvis"]
-	dummy.look_at_target = player.ragdoll.bodies["pelvis"]
-	var combat := CombatSystem.new()
-	add_child(combat)
-	combat.add_pair(player, dummy)
-	combat.hit.connect(_on_hit)
+	fight = Match.new()
+	add_child(fight)
+	player = fight.a
+	dummy = fight.b
+	_tint(player, Color(0.25, 0.45, 0.9))
+	_tint(dummy, Color(0.85, 0.3, 0.25))
+	fight.combat.hit.connect(_on_hit)
 	if "shot" in OS.get_cmdline_user_args():
 		_shot()
 
-func _spawn(pos: Vector3, yaw: float, layer: int, mask: int) -> Fighter:
-	var f := Fighter.new()
-	add_child(f)
-	f.spawn(pos, yaw, layer, mask)
-	return f
+func _tint(f: Fighter, color: Color) -> void:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	for body in f.ragdoll.bodies.values():
+		for child in body.get_children():
+			if child is MeshInstance3D:
+				child.material_override = mat
+
+func _build_hud() -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(root)
+	for side in 2:
+		var box := VBoxContainer.new()
+		box.custom_minimum_size = Vector2(240, 0)
+		box.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT if side == 0 else Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 12)
+		root.add_child(box)
+		var title := Label.new()
+		title.text = "VOCE" if side == 0 else "ADVERSARIO"
+		box.add_child(title)
+		var bars := {}
+		for n in ["cabeca", "corpo", "pernas", "explosao"]:
+			var row := HBoxContainer.new()
+			var label := Label.new()
+			label.text = n
+			label.custom_minimum_size = Vector2(70, 0)
+			var bar := ProgressBar.new()
+			bar.custom_minimum_size = Vector2(160, 14)
+			bar.show_percentage = false
+			row.add_child(label)
+			row.add_child(bar)
+			box.add_child(row)
+			bars[n] = bar
+		_bars.append(bars)
+	for l in [_top, _help, _banner]:
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		root.add_child(l)
+	_top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE, Control.PRESET_MODE_MINSIZE, 12)
+	_banner.set_anchors_and_offsets_preset(Control.PRESET_HCENTER_WIDE)
+	_banner.add_theme_font_size_override("font_size", 34)
+	_help.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE, Control.PRESET_MODE_MINSIZE, 8)
+	_help.text = HELP
+	_help.grow_vertical = Control.GROW_DIRECTION_BEGIN   # a segunda linha cresce para cima
+	_help.offset_top = _help.offset_bottom - 52.0
 
 func _on_hit(info: Dictionary) -> void:
-	_last = "%s em %s: %.1f Ns, dano %.0f" % [info.technique, info.body, info.impulse, info.damage]
-	print(_last)
+	_last = "%s em %s" % [NAMES[info.technique], {"head": "cabeca", "body": "corpo", "arm": "braco (bloqueado)"}.get(info.region, "perna")]
 
-func _physics_process(_delta: float) -> void:
-	if player == null:
+func _physics_process(delta: float) -> void:
+	if fight == null:
 		return
 	_clock.advance()
 	var i := _mapper.map(InputSetup.read(), _clock.tick)
@@ -55,37 +99,48 @@ func _physics_process(_delta: float) -> void:
 	# o golpe fica no buffer do mapper ate o lutador aceitar ou o prazo vencer
 	if i.technique != &"" and player.attack(Techniques.from_input(i.technique, i.level), i.level, "l" if i.technique == &"lead_kick" else ""):
 		_mapper.consume()
-	if dummy_attacks and _clock.tick % 150 == 0 and player.mode == Fighter.Mode.ACTIVE:
-		var names := Techniques.DATA.keys()
-		dummy.attack(names[int(_rng.next_float() * names.size()) % names.size()])
+	if style != "":
+		if _brain == null:
+			_brain = Brain.new(style, Time.get_ticks_usec())
+		_brain.think(dummy, player, delta)
 	var mid := (player.ragdoll.com() + dummy.ragdoll.com()) * 0.5
 	_cam.look_at_from_position(mid + Vector3(3.6, 1.2, 1.2), mid)
-	_label.text = "%s\n%s\nultimo acerto: %s\n\n%s" % [_status("voce", player), _status("boneco", dummy), _last, HELP]
+	_update_hud()
 
-func _status(who: String, f: Fighter) -> String:
-	return "%s: %s | explosao %.0f folego %.0f | trauma %.0f corpo %.0f pernas %.0f/%.0f" % [who, Fighter.Mode.keys()[f.mode],
-		f.stamina.burst, f.stamina.gas, f.damage.trauma, f.damage.body, f.damage.legs.l, f.damage.legs.r]
+func _update_hud() -> void:
+	var fighters := [player, dummy]
+	for k in 2:
+		var f: Fighter = fighters[k]
+		_bars[k].cabeca.value = 100.0 - f.damage.trauma
+		_bars[k].corpo.value = 100.0 - f.damage.body
+		_bars[k].pernas.value = 100.0 - maxf(f.damage.legs.l, f.damage.legs.r) / 3.0
+		_bars[k].explosao.value = f.stamina.burst
+	var resting := fight.state == Match.State.REST
+	var left := maxf((fight.rest_time if resting else fight.round_time) - fight.clock, 0.0)
+	_top.text = "%s %d/%d   %d:%02d\n%s\n%s" % ["proximo round" if resting else "round", fight.round_number + (1 if resting else 0), fight.rounds, int(left) / 60, int(left) % 60,
+		style if style != "" else "boneco parado", _last]
+	match fight.state:
+		Match.State.FIGHT:
+			_banner.text = ""
+		Match.State.REST:
+			_banner.text = "intervalo"
+		Match.State.OVER:
+			var who := "empate" if fight.winner == null else ("voce venceu" if fight.winner == player else "voce perdeu")
+			var cards := ", ".join(fight.cards.map(func(c): return "%d-%d" % [c[0], c[1]]))
+			_banner.text = "%s por %s\n%s\nR recomeca" % [who, fight.method, cards]
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if player == null or not event.pressed or event.echo:
+	if fight == null or not event.pressed or event.echo:
 		return
-	match (event as InputEventKey).physical_keycode:
-		KEY_F1:
-			player.push((player.ragdoll.com() - dummy.ragdoll.com()).normalized() * 40.0)
-		KEY_F2:
-			dummy.push((dummy.ragdoll.com() - player.ragdoll.com()).normalized() * 200.0)
-		KEY_F3:
-			dummy.knock_out()
-		KEY_F4:
-			dummy_attacks = not dummy_attacks
-		KEY_R:
-			get_tree().reload_current_scene()
+	var key := (event as InputEventKey).physical_keycode
+	if KEYS.has(key):
+		style = KEYS[key]
+		get_tree().reload_current_scene()
+	elif key == KEY_R:
+		get_tree().reload_current_scene()
 
 func _shot() -> void:
-	for n in 180:
-		await get_tree().physics_frame
-	player.attack(&"cross")
-	for n in 14:
+	for n in 360:
 		await get_tree().physics_frame
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png("user://arena.png")

@@ -2,10 +2,10 @@
 class_name DamageModel
 extends RefCounted
 
-const PER_NS := {"head": 4.0, "body": 2.2, "leg": 3.0, "arm": 0.6}
+const PER_NS := {"head": 4.0, "body": 3.2, "leg": 4.2, "arm": 0.6}
 const KO := 100.0
 const STUN := 55.0
-const TRAUMA_DECAY := 12.0       # por segundo
+const TRAUMA_DECAY := 16.0       # por segundo
 
 var trauma := 0.0                # agudo, na cabeca
 var wear := 0.0                  # acumulado na luta, baixa o limiar
@@ -20,7 +20,7 @@ func apply(region: String, impulse: float, quality: float) -> float:
 	match kind:
 		"head":
 			trauma += dmg
-			wear += dmg * 0.1
+			wear += dmg * 0.06
 			knocked_out = knocked_out or trauma >= KO - wear
 		"body":
 			body += dmg

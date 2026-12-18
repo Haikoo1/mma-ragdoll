@@ -1,0 +1,98 @@
+## Adversario por utilidade: ve o outro com atraso, escolhe distancia, defesa e golpe.
+## So produz intencao e pede golpes; quem move o corpo e o Fighter.
+class_name Brain
+extends RefCounted
+
+const REACTION := 0.25           # s de atraso para perceber um golpe
+# dist: onde gosta de ficar; rate: golpes por segundo; block: chance de defender o que viu
+const STYLES := {
+	"boxeador": {"dist": 0.9, "rate": 1.0, "block": 0.5, "counter": 1.0, "w": {&"jab": 4.0, &"cross": 3.0, &"hook": 2.0, &"low_kick": 0.3}},
+	"chutador": {"dist": 0.92, "rate": 1.3, "block": 0.55, "counter": 1.0, "w": {&"jab": 2.0, &"cross": 1.5, &"low_kick": 3.0, &"mid_kick": 2.0, &"high_kick": 1.0}},
+	"pressao": {"dist": 0.82, "rate": 1.2, "block": 0.25, "counter": 1.0, "w": {&"jab": 3.0, &"cross": 2.0, &"hook": 2.0, &"low_kick": 1.0}},
+	"contra-golpeador": {"dist": 0.95, "rate": 0.8, "block": 0.7, "counter": 2.0, "w": {&"jab": 2.0, &"cross": 4.0, &"hook": 1.0, &"low_kick": 1.0}},
+}
+
+var style: Dictionary
+var _rng: SimRng
+var _seen := 0.0                 # ha quanto tempo o golpe do outro esta visivel
+var _decided := false
+var _last_attack := 0
+var _block_left := 0.0
+var _side := 0.0
+var _side_left := 0.0
+var _counter_left := 0.0         # janela logo depois do golpe do outro
+
+func _init(name: String, seed_value: int) -> void:
+	style = STYLES[name]
+	_rng = SimRng.new(seed_value)
+
+func think(me: Fighter, foe: Fighter, dt: float) -> void:
+	var intent := me.intent
+	intent.move = Vector2.ZERO
+	intent.defense = FighterIntent.Defense.NONE
+	if me.locked or me.mode != Fighter.Mode.ACTIVE:
+		return
+	var delta := foe.ragdoll.com() - me.ragdoll.com()
+	var dist := Vector2(delta.x, delta.z).length()
+	# com o outro no chao, afasta e espera o arbitro
+	if foe.mode in [Fighter.Mode.FALL, Fighter.Mode.GETUP, Fighter.Mode.KO]:
+		intent.move = Vector2(0, -1) if dist < 1.6 else Vector2.ZERO
+		return
+
+	if foe.attack_count != _last_attack:
+		if _decided:
+			_counter_left = 0.6
+		_last_attack = foe.attack_count
+		_seen = 0.0
+		_decided = false
+	if foe.technique != &"":
+		_seen += dt
+		if _seen >= REACTION and not _decided:
+			_decided = true
+			if dist < 1.3 and _rng.next_float() < style.block:
+				_block_left = 0.35
+	else:
+		if _decided:
+			_counter_left = 0.6
+		_seen = 0.0
+		_decided = false
+	if _block_left > 0.0:
+		_block_left -= dt
+		intent.defense = FighterIntent.Defense.BLOCK_HIGH
+		return
+
+	_side_left -= dt
+	if _side_left <= 0.0:
+		_side_left = 0.6 + _rng.next_float()
+		_side = [-1.0, 0.0, 0.0, 1.0][int(_rng.next_float() * 4.0) % 4] * 0.6
+	if dist > style.dist + 0.08:
+		intent.move = Vector2(0, 1)
+	elif dist < style.dist - 0.15:
+		intent.move = Vector2(0, -1)
+	else:
+		intent.move = Vector2(_side, 0)
+
+	_counter_left -= dt
+	var rate: float = style.rate * me.stamina.factor() * me.stamina.factor()
+	if _counter_left > 0.0:
+		rate *= style.counter
+	if me.technique == &"" and _rng.next_float() < rate * dt:
+		var tech := _pick(dist)
+		if tech != &"":
+			me.attack(tech)
+
+## Sorteio pesado entre os golpes que alcancam dali.
+func _pick(dist: float) -> StringName:
+	var options := {}
+	var sum := 0.0
+	for t in style.w:
+		var reach: float = Techniques.DATA[t].range
+		if dist <= reach + 0.12 and dist >= reach - 0.3:
+			options[t] = style.w[t]
+			sum += style.w[t]
+	var r := _rng.next_float() * sum
+	for t in options:
+		r -= options[t]
+		if r <= 0.0:
+			return t
+	return &""

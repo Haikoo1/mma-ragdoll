@@ -83,3 +83,8 @@ func _resolve(a: Fighter, d: Fighter) -> void:
 				"push": n * extra, "quality": quality, "attacker": a, "defender": d})
 			if region != "arm":
 				return
+
+## Depois de teleportar os lutadores, as velocidades guardadas nao valem mais.
+func clear_history() -> void:
+	_vel.clear()
+	_found.clear()

@@ -45,8 +45,10 @@ var technique: StringName = &""    # golpe em andamento
 var _frame := 0.0                 # frame 60 Hz do golpe
 var _connected := false
 var _data := {}                   # dados do golpe em andamento
+var attack_count := 0             # para a IA notar um golpe novo colado no anterior
 var touched_arm := false
 var guard_down := false           # bracos soltos ao lado (boneco de treino)
+var locked := false               # gongo ou intervalo: nao anda nem ataca
 
 var _time := 0.0                 # tempo no modo atual
 var _home := Vector3.ZERO        # centro desejado no chao
@@ -61,6 +63,7 @@ var _react_chain: Array = []
 var _stagger_time := 0.0
 var _strength := 1.0
 var _walk_t := 0.0              # > 0 andando ou freando: valem os limites de caminhada
+var _shaken := 0.0               # s restantes em que um golpe ou empurrao ainda pode derrubar
 
 func spawn(pos: Vector3, p_yaw: float, layer: int, mask: int) -> void:
 	yaw = p_yaw
@@ -77,6 +80,8 @@ func spawn(pos: Vector3, p_yaw: float, layer: int, mask: int) -> void:
 
 ## Empurrao: impulso repartido no tronco pela massa.
 func push(impulse: Vector3) -> void:
+	if impulse.length() >= 30.0:
+		_shaken = 3.0
 	if impulse.length() >= 80.0:
 		stagger(1.0)
 	var parts := ["abdomen", "chest", "head"]
@@ -88,6 +93,7 @@ func push(impulse: Vector3) -> void:
 
 ## Golpe recebido: impulso no corpo e enfraquecimento so da cadeia atingida.
 func apply_hit(body: String, impulse: Vector3, force := -1.0) -> void:
+	_shaken = 3.0
 	ragdoll.bodies[body].apply_central_impulse(impulse)
 	if mode != Mode.ACTIVE and mode != Mode.REACT:
 		return
@@ -126,6 +132,7 @@ func _physics_process(dt: float) -> void:
 	if ragdoll == null:
 		return
 	_time += dt
+	_shaken = maxf(_shaken - dt, 0.0)
 	stamina.tick(dt)
 	damage.tick(dt)
 	if mode != Mode.ACTIVE and mode != Mode.REACT:
@@ -190,7 +197,7 @@ func _standing(dt: float) -> void:
 			_enter(Mode.ACTIVE)
 	elif mode == Mode.STAGGER:
 		_fade_strength(0.6 if _time < _stagger_time else 1.0, dt)
-		if _time >= _stagger_time and ragdoll.strength_of("thigh_r") >= 1.0:
+		if _time >= _stagger_time and _strength >= 1.0:   # a perna machucada nunca chega a 1
 			_enter(Mode.ACTIVE)
 	elif mode == Mode.GRABBED:
 		_fade_strength(0.7, dt)
@@ -212,11 +219,13 @@ func _standing(dt: float) -> void:
 	if not sup.is_empty():
 		d = Balance.dist_to_poly(cp, sup.hull)
 	var state := Balance.classify(d if technique == &"" else 0.0, 0.33, ragdoll.tilt_deg())
-	if state == Balance.State.FALL or com.y < 0.6:
+	# quem nao apanhou nao cai: so vai ao chao abalado (ou se o corpo ja desabou de vez)
+	var calm := _shaken <= 0.0
+	if (state == Balance.State.FALL and not calm) or com.y < (0.35 if calm else 0.6):
 		_enter(Mode.FALL)
 		return
 
-	var order := intent.move if mode in [Mode.ACTIVE, Mode.REACT] and technique == &"" else Vector2.ZERO
+	var order := intent.move if mode in [Mode.ACTIVE, Mode.REACT] and technique == &"" and not locked else Vector2.ZERO
 	var move := _basis() * Vector3(order.x, 0, -order.y) * walk_speed
 	_walk_t = 1.0 if order != Vector2.ZERO else maxf(_walk_t - dt, 0.0)
 	_home += move * dt
@@ -247,12 +256,12 @@ func _standing(dt: float) -> void:
 	ragdoll.target = pose
 	ragdoll.drive(pose, dt)
 
-	if not sup.is_empty():
+	if calm or not sup.is_empty():
 		var weight := ragdoll.total_mass * Balance.G
-		var fade := clampf(1.0 - d / (fade_dist if _walk_t > 0.0 else 0.5), 0.0, 1.0)
+		var fade := 1.0 if calm else clampf(1.0 - d / (fade_dist if _walk_t > 0.0 else 0.5), 0.0, 1.0)
 		var fy := clampf((_guard_h - pelvis.global_position.y) * 2500.0 - vel.y * 250.0, 0.0, MAX_FORCE * weight * 0.8)
 		var h := Vector2(want.x - com.x, want.z - com.z) * 700.0 + Vector2(move.x - vel.x, move.z - vel.z) * vel_gain
-		h = h.limit_length((h_max if _walk_t > 0.0 else 0.18) * weight)
+		h = h.limit_length((0.6 if calm else (h_max if _walk_t > 0.0 else 0.18)) * weight)
 		ragdoll.assist((Vector3(h.x, fy, h.y) * fade).limit_length(MAX_FORCE * weight), fade, yaw, MAX_TORQUE, pose)
 
 ## Rampa de forca de todos os musculos, em degraus de 0.05 para nao reescrever as juntas a cada tick.
@@ -322,7 +331,7 @@ func _get_up(dt: float) -> void:
 
 ## Comeca um golpe se o lutador estiver livre.
 func attack(tech: StringName, level := -1, side := "") -> bool:
-	if not Techniques.DATA.has(tech) or technique != &"" or mode != Mode.ACTIVE:
+	if locked or not Techniques.DATA.has(tech) or technique != &"" or mode != Mode.ACTIVE:
 		return false
 	_data = Techniques.DATA[tech].duplicate()
 	if level >= 0:
@@ -333,11 +342,12 @@ func attack(tech: StringName, level := -1, side := "") -> bool:
 	_frame = 0.0
 	_connected = false
 	touched_arm = false
+	attack_count += 1
 	stamina.spend(Techniques.DATA[tech].cost)
 	return true
 
 func can_hit() -> bool:
-	if technique == &"" or _connected or mode not in [Mode.ACTIVE, Mode.REACT]:
+	if technique == &"" or _connected or locked or mode not in [Mode.ACTIVE, Mode.REACT]:
 		return false
 	var d := _data
 	return _frame >= d.startup - 5 and _frame <= d.startup + d.active + 3
@@ -358,7 +368,7 @@ func striking_bodies() -> Array:
 	return names.map(func(n): return ragdoll.bodies[n + d.side])
 
 func receive_hit(body: String, region: String, impulse: Vector3, j: float, quality: float) -> float:
-	if mode == Mode.KO:   # apagado: so a fisica do golpe
+	if mode in [Mode.KO, Mode.FALL, Mode.GETUP]:   # no chao ou apagado: so a fisica
 		ragdoll.bodies[body].apply_central_impulse(impulse)
 		return 0.0
 	var dmg := damage.apply(region, j, quality)
@@ -402,3 +412,30 @@ func _combat_pose(pose: Dictionary, root: Transform3D, dt: float) -> void:
 		pose["farm_l"] = PoseLibrary.q(10)
 	elif intent.defense != FighterIntent.Defense.NONE:
 		Strike.block(pose, intent.defense == FighterIntent.Defense.BLOCK_HIGH)
+
+## Volta ao canto para um novo round. Teleporte: so entre rounds.
+func reset(pos: Vector3, p_yaw: float) -> void:
+	yaw = p_yaw
+	mode = Mode.ACTIVE
+	technique = &""
+	locked = false
+	_time = 0.0
+	_shaken = 0.0
+	_walk_t = 0.0
+	_strength = 1.0
+	_react_chain = []
+	damage.trauma = 0.0
+	damage.knocked_out = false
+	damage.body *= 0.5
+	damage.legs.l *= 0.6
+	damage.legs.r *= 0.6
+	stamina.gas = minf(stamina.gas + 25.0, 100.0)
+	stamina.burst = stamina.gas
+	ragdoll.set_strength(1.0)
+	_replant(pos)
+	var pose := PoseLibrary.guard()
+	var hips := Transform3D(_basis(), Vector3(_home.x, _guard_h - 0.01, _home.z))
+	for s in STANCE:
+		PoseLibrary.leg_ik(pose, s, hips, _plant[s], yaw)
+	ragdoll.target = pose
+	ragdoll.place(pos, yaw, pose)

@@ -2,6 +2,7 @@ extends "res://tests/test_case.gd"
 
 func test_jogador_anda_ate_o_adversario_pelo_teclado() -> void:
 	var main: Node3D = load("res://scenes/main.tscn").instantiate()
+	main.style = ""
 	tree.root.add_child(main)
 	await physics_frames(240)
 	var p: Fighter = main.player
@@ -16,8 +17,12 @@ func test_jogador_anda_ate_o_adversario_pelo_teclado() -> void:
 
 func test_botao_de_golpe_bate_no_boneco() -> void:
 	var main: Node3D = load("res://scenes/main.tscn").instantiate()
+	main.style = ""
 	tree.root.add_child(main)
-	await physics_frames(200)
+	await physics_frames(60)
+	main.player.reset(Vector3(0, 0, 0.45), 0.0)
+	main.dummy.reset(Vector3(0, 0, -0.45), PI)
+	await physics_frames(140)
 	Input.action_press("jab")
 	await physics_frames(3)
 	Input.action_release("jab")

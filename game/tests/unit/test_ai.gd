@@ -1,0 +1,40 @@
+extends "res://tests/test_case.gd"
+
+func luta(estilo_a: String, estilo_b: String, dist: float, ticks: int) -> Dictionary:
+	var arena := Arena.new()
+	tree.root.add_child(arena)
+	var m := Match.new()
+	m.round_time = 600.0
+	arena.add_child(m)
+	await physics_frames(30)
+	m.a.reset(Vector3(0, 0, dist / 2.0), 0.0)
+	m.b.reset(Vector3(0, 0, -dist / 2.0), PI)
+	var ia := Brain.new(estilo_a, 1)
+	var info := {"golpes": 0, "bloqueios": 0, "acertos": 0}
+	var ib: Brain = Brain.new(estilo_b, 2) if estilo_b != "" else null
+	m.combat.hit.connect(func(h): info.acertos += 1 if h.attacker == m.a else 0)
+	var antes := &""
+	for i in ticks:
+		ia.think(m.a, m.b, 1.0 / 120.0)
+		m.b.damage.trauma = 0.0
+		if ib:
+			ib.think(m.b, m.a, 1.0 / 120.0)
+		if m.a.technique != &"" and antes == &"":
+			info.golpes += 1
+		antes = m.a.technique
+		if m.a.intent.defense != FighterIntent.Defense.NONE:
+			info.bloqueios += 1
+		await tree.physics_frame
+	info["dist"] = m.a.ragdoll.com().distance_to(m.b.ragdoll.com())
+	arena.free()
+	return info
+
+func test_ia_se_aproxima_ataca_e_acerta() -> void:
+	var r := await luta("boxeador", "", 2.6, 2400)
+	check(r.dist < 1.4, "nao chegou: %f" % r.dist)
+	check(r.golpes >= 4, "golpes %d" % r.golpes)
+	check(r.acertos >= 1, "acertos %d" % r.acertos)
+
+func test_ia_bloqueia_quando_o_outro_ataca() -> void:
+	var r := await luta("contra-golpeador", "boxeador", 1.0, 2400)
+	check(r.bloqueios > 0, "nunca bloqueou")
