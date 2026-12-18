@@ -1,0 +1,262 @@
+## Um lutador: modos, passos, equilibrio e levantada. Unico que escreve no ActiveRagdoll.
+class_name Fighter
+extends Node3D
+
+enum Mode { ACTIVE, REACT, FALL, GETUP, KO }
+
+# locomocao (ajustados por varredura medida, ver tests/tools/sweep_walk.gd)
+var walk_speed := 0.3            # m/s
+var step_time := 0.16
+var step_err := 0.06             # pe fora do lugar que dispara um passo, m
+var step_lead := 1.0             # quanto a passada antecipa a velocidade
+var vel_gain := 900.0            # N por m/s de erro
+var home_leash := 0.14           # quanto o centro desejado foge do corpo, m
+var cp_follow := 8.0            # quanto o centro desejado persegue o ponto de captura (empurrao)
+const STEP_HEIGHT := 0.09
+const ANKLE_Y := 0.09
+# posicao de guarda dos pes no referencial do lutador (x direita, z atras)
+const STANCE := {"l": Vector3(-0.16, 0, -0.13), "r": Vector3(0.16, 0, 0.13)}
+const REACT_TIME := 0.5
+const DOWN_TIME := 1.2           # deitado antes de levantar
+const GETUP_TIME := 2.4
+const MAX_FORCE := 0.7           # teto de forca externa, fracao do peso
+const MAX_TORQUE := 300.0        # teto de torque externo, Nm
+const CHAINS := {
+	"head": ["head"], "chest": ["chest", "abdomen"], "abdomen": ["abdomen", "chest"], "pelvis": ["abdomen", "thigh_r", "thigh_l"],
+	"uarm_r": ["uarm_r", "farm_r", "hand_r"], "uarm_l": ["uarm_l", "farm_l", "hand_l"],
+	"farm_r": ["farm_r", "hand_r"], "farm_l": ["farm_l", "hand_l"], "hand_r": ["hand_r"], "hand_l": ["hand_l"],
+	"thigh_r": ["thigh_r", "shin_r", "foot_r"], "thigh_l": ["thigh_l", "shin_l", "foot_l"],
+	"shin_r": ["shin_r", "foot_r"], "shin_l": ["shin_l", "foot_l"], "foot_r": ["foot_r"], "foot_l": ["foot_l"],
+}
+
+var ragdoll: ActiveRagdoll
+var intent := FighterIntent.new()
+var mode := Mode.ACTIVE
+var yaw := 0.0
+var look_at_target: Node3D       # se houver, o lutador encara
+
+var _time := 0.0                 # tempo no modo atual
+var _home := Vector3.ZERO        # centro desejado no chao
+var _plant := {}                 # lado -> posicao do tornozelo apoiado
+var _swing := ""
+var _swing_from := Vector3.ZERO
+var _swing_to := Vector3.ZERO
+var _swing_t := 0.0
+var _last_swing := "r"
+var _guard_h := 0.0
+var _react_chain: Array = []
+var _getup_from := Vector3.ZERO
+
+func spawn(pos: Vector3, p_yaw: float, layer: int, mask: int) -> void:
+	yaw = p_yaw
+	ragdoll = ActiveRagdoll.new()
+	add_child(ragdoll)
+	var pose := PoseLibrary.guard()
+	_guard_h = PoseLibrary.stand_height(pose)
+	_replant(pos)
+	# nasce com as pernas ja na base planejada; o atrito nao deixa o pe deslizar ate ela depois
+	var hips := Transform3D(_basis(), Vector3(_home.x, _guard_h - 0.01, _home.z))
+	for s in STANCE:
+		PoseLibrary.leg_ik(pose, s, hips, _plant[s], yaw)
+	ragdoll.build(pos, yaw, layer, mask, pose)
+
+## Empurrao: impulso repartido no tronco pela massa.
+func push(impulse: Vector3) -> void:
+	var parts := ["abdomen", "chest", "head"]
+	var m := 0.0
+	for n in parts:
+		m += ragdoll.bodies[n].mass
+	for n in parts:
+		ragdoll.bodies[n].apply_central_impulse(impulse * ragdoll.bodies[n].mass / m)
+
+## Golpe recebido: impulso no corpo e enfraquecimento so da cadeia atingida.
+func apply_hit(body: String, impulse: Vector3) -> void:
+	ragdoll.bodies[body].apply_central_impulse(impulse)
+	if mode != Mode.ACTIVE and mode != Mode.REACT:
+		return
+	ragdoll.set_strength(1.0, _react_chain)
+	_react_chain = CHAINS[body]
+	_enter(Mode.REACT)
+	ragdoll.set_strength(clampf(1.0 - impulse.length() / 12.0, 0.25, 0.8), _react_chain)
+
+func knock_out() -> void:
+	_enter(Mode.KO)
+
+func _enter(m: Mode) -> void:
+	mode = m
+	_time = 0.0
+
+func _physics_process(dt: float) -> void:
+	if ragdoll == null:
+		return
+	_time += dt
+	ragdoll.assist_force = 0.0
+	ragdoll.assist_torque = 0.0
+	match mode:
+		Mode.ACTIVE, Mode.REACT:
+			_standing(dt)
+		Mode.FALL:
+			ragdoll.set_strength(0.3)
+			ragdoll.drive(PoseLibrary.falling(), dt)
+			if _time > DOWN_TIME and ragdoll.com_velocity().length() < 0.6:
+				_getup_from = ragdoll.com()
+				_enter(Mode.GETUP)
+		Mode.GETUP:
+			_get_up(dt)
+		Mode.KO:
+			# musculos apagam em rampa, sem troca instantanea
+			ragdoll.set_strength(maxf(1.0 - _time / 0.25, 0.03))
+			ragdoll.drive(ragdoll.target, dt)
+	ragdoll.record()
+
+func _basis() -> Basis:
+	return Basis(Vector3.UP, yaw)
+
+func _desired_foot(side: String) -> Vector3:
+	var p: Vector3 = _home + _basis() * STANCE[side]
+	p.y = ANKLE_Y
+	return p
+
+func _replant(at: Vector3) -> void:
+	_home = Vector3(at.x, 0, at.z)
+	_swing = ""
+	for s in STANCE:
+		_plant[s] = _desired_foot(s)
+
+func _support() -> Dictionary:
+	var pts := PackedVector2Array()
+	var feet := []
+	for f in ["foot_r", "foot_l"]:
+		var b: RigidBody3D = ragdoll.bodies[f]
+		if not b.get_colliding_bodies().any(func(o): return o.collision_layer & Arena.LAYER_WORLD):
+			continue
+		feet.append(Vector2(b.global_position.x, b.global_position.z))
+		for sx in [-0.055, 0.055]:
+			for sz in [-0.13, 0.13]:
+				var p: Vector3 = b.global_transform * Vector3(sx, -0.04, sz)
+				pts.append(Vector2(p.x, p.z))
+	if feet.is_empty():
+		return {}
+	var c := Vector2.ZERO
+	for p in feet:
+		c += p
+	return {"hull": Geometry2D.convex_hull(pts), "center": c / feet.size()}
+
+func _standing(dt: float) -> void:
+	if mode == Mode.REACT:
+		var u := clampf(_time / REACT_TIME, 0.0, 1.0)
+		var from := ragdoll.strength_of(_react_chain[0])
+		ragdoll.set_strength(1.0 if u >= 1.0 else move_toward(from, 1.0, dt / REACT_TIME), _react_chain)
+		if u >= 1.0:
+			_enter(Mode.ACTIVE)
+	else:
+		ragdoll.set_strength(1.0)
+
+	if look_at_target:
+		var d := look_at_target.global_position - ragdoll.com()
+		yaw = lerp_angle(yaw, atan2(-d.x, -d.z), 4.0 * dt)
+
+	var com := ragdoll.com()
+	var vel := ragdoll.com_velocity()
+	var cp := Balance.capture_point(com, vel)
+	var sup := _support()
+	var d := 0.0
+	if not sup.is_empty():
+		d = Balance.dist_to_poly(cp, sup.hull)
+	var state := Balance.classify(d, 0.33, ragdoll.tilt_deg())
+	if state == Balance.State.FALL or com.y < 0.6:
+		_enter(Mode.FALL)
+		return
+
+	var move := _basis() * Vector3(intent.move.x, 0, -intent.move.y) * walk_speed
+	_home += move * dt
+	# a casa nao foge do corpo; empurrado, ela acompanha o ponto de captura
+	var flat := Vector3(com.x, 0, com.z)
+	# so parado: andando, o ponto de captura fica a frente por definicao e perseguir dispara o corpo
+	if state == Balance.State.STEP and intent.move == Vector2.ZERO:
+		_home = _home.lerp(Vector3(cp.x, 0, cp.y), cp_follow * dt)
+	_home = flat + (_home - flat).limit_length(home_leash)
+	_step_feet(dt, move)
+
+	# pose: pernas por IK a partir da pelve desejada, o resto em guarda
+	var pelvis: RigidBody3D = ragdoll.bodies["pelvis"]
+	var want := Vector3(_home.x, _guard_h - 0.01, _home.z)
+	var hip_frame := Transform3D(_basis() * Basis(Vector3.RIGHT, 0.0), pelvis.global_position + (want - pelvis.global_position).limit_length(0.1))
+	var pose := PoseLibrary.guard()
+	for s in STANCE:
+		var foot: Vector3 = _plant[s]
+		if _swing == s:
+			var u := _swing_t / step_time
+			foot = _swing_from.lerp(_swing_to, smoothstep(0.0, 1.0, u))
+			foot.y += sin(u * PI) * STEP_HEIGHT
+		PoseLibrary.leg_ik(pose, s, hip_frame, foot, yaw)
+	ragdoll.target = pose
+	ragdoll.drive(pose, dt)
+
+	if not sup.is_empty():
+		var weight := ragdoll.total_mass * Balance.G
+		var fade := clampf(1.0 - d / 0.5, 0.0, 1.0)
+		var fy := clampf((_guard_h - pelvis.global_position.y) * 2500.0 - vel.y * 250.0, 0.0, MAX_FORCE * weight * 0.8)
+		var h := Vector2(want.x - com.x, want.z - com.z) * 700.0 + Vector2(move.x - vel.x, move.z - vel.z) * vel_gain
+		h = h.limit_length(0.18 * weight)
+		ragdoll.assist((Vector3(h.x, fy, h.y) * fade).limit_length(MAX_FORCE * weight), fade, yaw, MAX_TORQUE, pose)
+
+func _step_feet(dt: float, move: Vector3) -> void:
+	if _swing != "":
+		_swing_t += dt
+		if _swing_t >= step_time:
+			_plant[_swing] = _swing_to
+			_last_swing = _swing
+			_swing = ""
+		return
+	# escolhe o pe mais fora do lugar; empate: andando, sai primeiro o pe do lado do
+	# movimento (nao encolhe a base); parado, alterna
+	var best := ""
+	var best_err := step_err
+	for s in ["l", "r"]:
+		var first: bool = s != _last_swing if move == Vector3.ZERO else (_basis() * STANCE[s]).dot(move) > 0.0
+		var err: float = (_plant[s] - _desired_foot(s)).length() + (0.02 if first else 0.0)
+		if err > best_err:
+			best = s
+			best_err = err
+	if best == "":
+		return
+	_swing = best
+	_swing_t = 0.0
+	_swing_from = _plant[best]
+	_swing_to = _desired_foot(best) + move * step_time * step_lead
+
+## Levantada: encolhe, poe os pes por baixo e sobe, com ajuda externa limitada.
+func _get_up(dt: float) -> void:
+	var u := clampf(_time / GETUP_TIME, 0.0, 1.0)
+	var pose := PoseLibrary.crouch()
+	if u > 0.5:
+		var w := smoothstep(0.5, 1.0, u)
+		var g := PoseLibrary.guard()
+		for n in pose:
+			pose[n] = (pose[n] as Quaternion).slerp(g[n], w)
+	ragdoll.set_strength(snappedf(clampf(0.3 + u * 1.4, 0.3, 1.0), 0.05))
+	ragdoll.target = pose
+	ragdoll.drive(pose, dt)
+
+	var pelvis: RigidBody3D = ragdoll.bodies["pelvis"]
+	var weight := ragdoll.total_mass * Balance.G
+	var h := lerpf(0.3, _guard_h, smoothstep(0.1, 0.9, u))
+	var fy := clampf((h - pelvis.global_position.y) * 3000.0 - pelvis.linear_velocity.y * 350.0, 0.0, MAX_FORCE * weight * 0.98)
+	var feet: Vector3 = (ragdoll.bodies["foot_r"].global_position + ragdoll.bodies["foot_l"].global_position) * 0.5
+	var over := Vector2(feet.x - pelvis.global_position.x, feet.z - pelvis.global_position.z) * 400.0 \
+			- Vector2(pelvis.linear_velocity.x, pelvis.linear_velocity.z) * 150.0
+	over = over.limit_length(0.15 * weight)
+	var ramp := clampf(u * 4.0, 0.0, 1.0)
+	ragdoll.assist((Vector3(over.x, fy, over.y) * ramp).limit_length(MAX_FORCE * weight), ramp, yaw, MAX_TORQUE, pose)
+
+	if u >= 1.0:
+		if ragdoll.tilt_deg() < 30.0 and pelvis.global_position.y > 0.75:
+			# o plano parte de onde os tornozelos ficaram; os passos levam de volta a guarda
+			_replant(ragdoll.com())
+			for s in STANCE:
+				var a: Vector3 = ragdoll.bodies["foot_" + s].global_transform * Vector3(0, 0.05, 0.05)
+				_plant[s] = Vector3(a.x, ANKLE_Y, a.z)
+			_enter(Mode.ACTIVE)
+		else:
+			_enter(Mode.FALL)

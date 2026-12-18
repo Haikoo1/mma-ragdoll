@@ -1,4 +1,4 @@
-# Roda os testes headless. Uso: powershell -File tools\test.ps1
+# Roda os testes headless. Uso: powershell -File tools\test.ps1 [pose fighter ...]
 $ErrorActionPreference = 'Continue'
 $godot = $env:GODOT
 if (-not $godot) {
@@ -9,7 +9,7 @@ if (-not $godot) { Write-Error 'Godot nao encontrado. Defina a variavel GODOT.';
 $game = Join-Path $PSScriptRoot '..\game'
 
 & $godot --headless --path $game --import | Out-Null
-$log = & $godot --headless --fixed-fps 120 --path $game -s res://tests/runner.gd 2>&1 | ForEach-Object { "$_" }
+$log = & $godot --headless --fixed-fps 120 --path $game -s res://tests/runner.gd -- @args 2>&1 | ForEach-Object { "$_" }
 $code = $LASTEXITCODE
 $log | ForEach-Object { $_ }
 # erro de script nao derruba o processo sozinho

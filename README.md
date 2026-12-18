@@ -16,3 +16,7 @@ A documentação fica no vault do Obsidian, em `Projetos/MMA-Ragdoll/`.
 
 
 Comece por `Status.md`.
+
+## Jogar (P2)
+
+Abrir `game/` no Godot 4.8 e rodar. WASD anda, F1 empurra o seu lutador, F2 empurra o boneco, F3 nocauteia o boneco, R reinicia. Golpes ainda nao tem efeito.
