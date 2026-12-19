@@ -1,8 +1,8 @@
 ## A luta na tela: voce (azul) contra a IA. Argumento "-- shot" salva uma captura e fecha.
 extends Node3D
 
-const HELP := "WASD anda | J jab | I direto | Shift+J gancho | K/L chutes (Ctrl corpo, Shift+Ctrl perna) | Espaco bloqueia | E clinch/avancar/defender | S+E queda/levantar | Shift+E finalizar
-1 boxeador  2 chutador  3 pressao  4 contra-golpeador  5 wrestler  0 boneco parado | R recomeca"
+const HELP := "WASD anda | J jab | I direto | Shift+J gancho | K/L chutes (Ctrl corpo, Shift+Ctrl perna) | Espaco bloqueia\nE clinch/avancar/defender | S+E queda/levantar | Shift+E finalizar
+1 boxeador  2 chutador  3 pressao  4 contra-golpeador  5 wrestler  0 boneco parado | R recomeca | C camera"
 const KEYS := {KEY_1: "boxeador", KEY_2: "chutador", KEY_3: "pressao", KEY_4: "contra-golpeador", KEY_5: "wrestler", KEY_0: ""}
 
 static var style := "boxeador"   # adversario; "" = boneco parado. Sobrevive ao recomeco.
@@ -15,39 +15,42 @@ var dummy: Fighter
 var _brain: Brain
 var _clock := SimClock.new()
 var _mapper := InputMapper.new()
-var _cam := Camera3D.new()
+var _cam := FightCamera.new()
 var _top := Label.new()
 var _help := Label.new()
 var _banner := Label.new()
 var _bars: Array = []            # por lutador: {cabeca, corpo, pernas, explosao}
 var _last := ""
+var _sound := SoundBank.new()
+var _replay := Replay.new()
+var _replay_tag := Label.new()
+var _round_heard := 1
+var _was_state := Match.State.FIGHT
 
 func _ready() -> void:
 	InputSetup.install()
 	add_child(Arena.new())
-	_cam.fov = 50
+	add_child(_sound)
+	add_child(_replay)
 	add_child(_cam)
-	_cam.look_at_from_position(Vector3(3.6, 2.1, 1.2), Vector3(0, 0.9, 0))
 	_build_hud()
 	await get_tree().physics_frame   # ver ActiveRagdoll.build
 	fight = Match.new()
 	add_child(fight)
 	player = fight.a
 	dummy = fight.b
-	_tint(player, Color(0.25, 0.45, 0.9))
-	_tint(dummy, Color(0.85, 0.3, 0.25))
+	FighterSkin.dress(player, FighterSkin.LOOKS[0])
+	FighterSkin.dress(dummy, FighterSkin.LOOKS[1])
+	_replay.track([player, dummy])
+	fight.finished.connect(_on_finished)
+	_sound.play("bell")
 	fight.combat.hit.connect(_on_hit)
-	fight.combat.grappling.takedown.connect(func(f): _last = "queda de %s" % ("voce" if f == player else "adversario"))
+	fight.combat.grappling.takedown.connect(func(f):
+		_last = "queda de %s" % ("voce" if f == player else "adversario")
+		_sound.play("fall")
+		_sound.hit("cheer", 12.0))
 	if "shot" in OS.get_cmdline_user_args():
 		_shot()
-
-func _tint(f: Fighter, color: Color) -> void:
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = color
-	for body in f.ragdoll.bodies.values():
-		for child in body.get_children():
-			if child is MeshInstance3D:
-				child.material_override = mat
 
 func _build_hud() -> void:
 	var layer := CanvasLayer.new()
@@ -77,7 +80,9 @@ func _build_hud() -> void:
 			box.add_child(row)
 			bars[n] = bar
 		_bars.append(bars)
-	for l in [_top, _help, _banner]:
+	_replay_tag.text = "REPLAY  (Enter pula)"
+	_replay_tag.visible = false
+	for l in [_top, _help, _banner, _replay_tag]:
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		root.add_child(l)
 	_top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE, Control.PRESET_MODE_MINSIZE, 12)
@@ -85,11 +90,25 @@ func _build_hud() -> void:
 	_banner.add_theme_font_size_override("font_size", 34)
 	_help.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE, Control.PRESET_MODE_MINSIZE, 8)
 	_help.text = HELP
+	_replay_tag.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE, Control.PRESET_MODE_MINSIZE, 90)
 	_help.grow_vertical = Control.GROW_DIRECTION_BEGIN   # a segunda linha cresce para cima
 	_help.offset_top = _help.offset_bottom - 52.0
 
+## Nocaute e finalizacao ganham replay em camera lenta.
+func _on_finished(winner: Fighter, method: String) -> void:
+	_sound.play("bell")
+	_sound.hit("cheer", 60.0)
+	if method == "decisao" or winner == null:
+		return
+	await get_tree().create_timer(1.8, true, true).timeout
+	if is_inside_tree():
+		_replay.play(4.0)
+
 func _on_hit(info: Dictionary) -> void:
 	_last = "%s em %s" % [NAMES[info.technique], {"head": "cabeca", "body": "corpo", "arm": "braco (bloqueado)"}.get(info.region, "perna")]
+	var leg: bool = Techniques.DATA[info.technique].limb == "leg"
+	_sound.hit("block" if info.region == "arm" else ("kick" if leg else "punch"), info.damage)
+	_cam.shake = minf(info.damage / 40.0, 1.0)
 
 func _physics_process(delta: float) -> void:
 	if fight == null:
@@ -104,8 +123,18 @@ func _physics_process(delta: float) -> void:
 		if _brain == null:
 			_brain = Brain.new(style, Time.get_ticks_usec())
 		_brain.think(dummy, player, delta)
-	var mid := (player.ragdoll.com() + dummy.ragdoll.com()) * 0.5
-	_cam.look_at_from_position(mid + Vector3(3.6, 1.2, 1.2), mid)
+	if fight.state == Match.State.FIGHT and (fight.round_number != _round_heard or _was_state == Match.State.REST):
+		_round_heard = fight.round_number
+		_sound.play("bell")
+	elif fight.state == Match.State.REST and _was_state == Match.State.FIGHT:
+		_sound.play("bell", -3.0)
+	_was_state = fight.state
+	if _replay.playing:
+		var at := _replay.focus()
+		_cam.follow(at + Vector3(0, 0, 0.5), at - Vector3(0, 0, 0.5), delta, true)
+	else:
+		_cam.follow(player.ragdoll.com(), dummy.ragdoll.com(), delta, fight.combat.ground.state != Ground.State.NONE)
+	_replay_tag.visible = _replay.playing
 	_update_hud()
 
 func _update_hud() -> void:
@@ -152,7 +181,11 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if fight == null or not event.pressed or event.echo:
 		return
 	var key := (event as InputEventKey).physical_keycode
-	if KEYS.has(key):
+	if key == KEY_C:
+		_last = "camera: %s" % _cam.cycle()
+	elif key == KEY_ENTER and _replay.playing:
+		_replay.stop()
+	elif KEYS.has(key):
 		style = KEYS[key]
 		get_tree().reload_current_scene()
 	elif key == KEY_R:
