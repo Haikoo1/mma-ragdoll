@@ -225,3 +225,62 @@ func test_fim_por_finalizacao_nao_deixa_resto() -> void:
 	eq(m.a.on_top, false)
 	eq(m.b.threat, "")
 	arena.free()
+
+func corpo(f: Fighter, n: String) -> Vector3:
+	return f.ragdoll.bodies[n].global_position
+
+func finaliza(p: int, quem_de_cima: bool) -> Array:
+	await setup(p)
+	var x: Fighter = m.a if quem_de_cima else m.b
+	await aperta(x, &"submit")
+	await physics_frames(170)
+	return [x, m.b if x == m.a else m.a]
+
+func test_armlock_deita_de_lado_com_as_pernas_por_cima() -> void:
+	var r := await finaliza(P.MOUNT, true)
+	var x: Fighter = r[0]
+	var y: Fighter = r[1]
+	check(corpo(x, "head").y < 0.6, "atacante nao deitou: %f" % corpo(x, "head").y)
+	var eixo := corpo(y, "head") - corpo(y, "pelvis")
+	var meu := corpo(x, "head") - corpo(x, "pelvis")
+	check(absf(eixo.normalized().dot(meu.normalized())) < 0.5, "nao ficou atravessado")
+	var maos := minf(corpo(x, "hand_r").distance_to(corpo(y, "hand_r")), corpo(x, "hand_l").distance_to(corpo(y, "hand_r")))
+	check(maos < 0.3, "nao segura o braco: %f" % maos)
+	eq(faltas(), 0)
+	arena.free()
+
+func test_mata_leao_passa_o_braco_no_pescoco() -> void:
+	var r := await finaliza(P.BACK, true)
+	var d := corpo(r[0], "hand_r").distance_to(corpo(r[1], "head"))
+	check(d < 0.3, "braco longe do pescoco: %f" % d)
+	eq(faltas(), 0)
+	arena.free()
+
+func test_triangulo_fecha_as_pernas_na_cabeca() -> void:
+	var r := await finaliza(P.GUARD, false)
+	var head := corpo(r[1], "head")
+	var d := maxf(corpo(r[0], "shin_r").distance_to(head), corpo(r[0], "shin_l").distance_to(head))
+	check(d < 0.55, "pernas longe da cabeca: %f" % d)
+	eq(faltas(), 0)
+	arena.free()
+
+func test_guilhotina_abraca_o_pescoco_de_baixo() -> void:
+	var r := await finaliza(P.HALF, false)
+	var head := corpo(r[1], "head")
+	var d := minf(corpo(r[0], "hand_r").distance_to(head), corpo(r[0], "hand_l").distance_to(head))
+	check(d < 0.3, "braco longe: %f" % d)
+	check(head.y < 0.75, "cabeca de quem esta em cima nao abaixou: %f" % head.y)
+	eq(faltas(), 0)
+	arena.free()
+
+func test_passagem_levanta_o_quadril_em_vez_de_atravessar() -> void:
+	await setup(P.HALF)
+	var de := corpo(m.a, "pelvis").y
+	await aperta(m.a)
+	var topo := 0.0
+	for i in 200:
+		await physics_frames(1)
+		topo = maxf(topo, corpo(m.a, "pelvis").y)
+	eq(g.pos, P.SIDE)
+	check(topo > maxf(de, corpo(m.a, "pelvis").y) + 0.07, "quadril nao subiu: %f de %f" % [topo, de])
+	arena.free()

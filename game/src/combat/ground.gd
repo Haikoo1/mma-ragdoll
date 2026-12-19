@@ -13,7 +13,7 @@ const PASS := {P.GUARD: P.HALF, P.HALF: P.SIDE, P.SIDE: P.MOUNT, P.MOUNT: P.BACK
 const ESCAPE := {P.GUARD: P.MOUNT, P.HALF: P.GUARD, P.SIDE: P.GUARD, P.MOUNT: P.HALF, P.BACK: P.GUARD}
 const SUBS_TOP := {P.MOUNT: "armlock", P.BACK: "mata-leao"}
 const SUBS_BOTTOM := {P.GUARD: "triangulo", P.HALF: "guilhotina"}
-const MOVE_TIME := 0.8
+const MOVE_TIME := 1.1
 const IDLE_LIMIT := 12.0         # s sem nada acontecendo: o arbitro levanta
 const HIT_RADIUS := 0.27         # m da mao ao centro da cabeca
 const UNANSWERED := 4            # golpes seguidos em quem esta atordoado e nao reage
@@ -87,6 +87,9 @@ func _apply_targets(from: Dictionary, to: Dictionary, u: float, lower: Fighter, 
 		f.ground_pose = pose
 
 func _settle() -> void:
+	if top and bottom:
+		top.reach = {}
+		bottom.reach = {}
 	_unanswered = 0
 	state = State.HOLD
 	time = 0.0
@@ -207,6 +210,10 @@ func _move(edge: Dictionary) -> void:
 			f.ground_pose = pose
 	else:
 		_apply_targets(from, to, u, bottom, top, _frame)
+	for f: Fighter in [top, bottom]:
+		var bent := GroundPoses.apply_arc(f.ground_root, f.ground_pose, GroundPoses.arc(u, _swap, (f == bottom) == _swap))
+		f.ground_root = bent[0]
+		f.ground_pose = bent[1]
 	if time < MOVE_TIME:
 		return
 	if _swap:
@@ -216,7 +223,7 @@ func _move(edge: Dictionary) -> void:
 		bottom = was
 	pos = _to
 	_idle = 0.0
-	_cooldown[actor] = 1.0
+	_cooldown[actor] = 0.8
 	_cooldown[_other(actor)] = 0.3
 	_settle()
 
@@ -228,8 +235,7 @@ func _sub(dt: float, edge: Dictionary) -> void:
 		progress -= 0.11 * other.stamina.factor()
 		other.stamina.spend(1.5)
 	actor.stamina.spend(4.0 * dt)
-	var mine: Vector3 = actor.ragdoll.bodies["chest"].global_position
-	actor.reach = {"l": other.ragdoll.bodies["head"].global_position, "r": other.ragdoll.bodies["chest"].global_position.lerp(mine, 0.3)}
+	_animate_sub(other)
 	if progress >= 1.0:
 		var who := actor
 		_reset_state()
@@ -237,9 +243,29 @@ func _sub(dt: float, edge: Dictionary) -> void:
 		state = State.NONE
 	elif progress <= 0.0 or time > 10.0:
 		actor.reach = {}
+		other.reach = {}
 		_cooldown[actor] = 3.0
 		_idle = 0.0
 		_settle()
+
+## Leva os dois da posicao para a pose da finalizacao e aponta as maos.
+func _animate_sub(other: Fighter) -> void:
+	var u := smoothstep(0.0, 0.8, time)
+	_apply_targets(GroundPoses.layout(pos), GroundPoses.submission(submission, progress, time), u, bottom, top, _frame)
+	var his := other.ragdoll.bodies
+	var head: Vector3 = his["head"].global_position
+	match submission:
+		"armlock":
+			var wrist: Vector3 = his["hand_r"].global_position
+			actor.reach = {"l": wrist, "r": wrist}
+		"mata-leao":   # um braco por baixo do queixo, o outro atras da cabeca
+			var b: Basis = his["chest"].global_basis
+			actor.reach = {"r": head - b.z * 0.1 - b.x * 0.12 - b.y * 0.08, "l": head + b.z * 0.14}
+			other.reach = {"r": actor.ragdoll.bodies["farm_r"].global_position, "l": actor.ragdoll.bodies["farm_r"].global_position}
+		"triangulo":
+			actor.reach = {"l": head, "r": head}
+		"guilhotina":
+			actor.reach = {"r": head - Vector3(0, 0.08, 0), "l": head - Vector3(0, 0.12, 0)}
 
 func _standup(edge: Dictionary) -> void:
 	var other := _other(actor)
