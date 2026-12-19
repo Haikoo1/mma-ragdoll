@@ -8,6 +8,7 @@ signal finished(winner: Fighter, method: String)
 
 const CORNERS := [[Vector3(0, 0, 1.2), 0.0, 2, 5], [Vector3(0, 0, -1.2), PI, 4, 3]]
 const MAX_KNOCKDOWNS := 3        # no mesmo round: nocaute tecnico
+const TAKEDOWN_POINTS := 15.0     # grappling efetivo no placar do round
 
 var rounds := 3
 var round_time := 60.0
@@ -41,6 +42,7 @@ func _ready() -> void:
 	a.look_at_target = b.ragdoll.bodies["pelvis"]
 	b.look_at_target = a.ragdoll.bodies["pelvis"]
 	combat.hit.connect(func(h): damage_done[h.attacker] += h.damage)
+	combat.grappling.takedown.connect(func(f): damage_done[f] += TAKEDOWN_POINTS)
 	_clear_round()
 
 func _clear_round() -> void:
@@ -66,7 +68,8 @@ func _physics_process(dt: float) -> void:
 			_start_round()
 		return
 	for f: Fighter in [a, b]:
-		var down := f.mode == Fighter.Mode.FALL or f.mode == Fighter.Mode.GETUP
+		# queda por takedown nao e knockdown
+		var down := (f.mode == Fighter.Mode.FALL or f.mode == Fighter.Mode.GETUP) and not f.taken_down
 		if down and not _down[f]:
 			count_knockdown(f)
 		_down[f] = down

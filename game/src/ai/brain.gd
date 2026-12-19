@@ -6,10 +6,11 @@ extends RefCounted
 const REACTION := 0.25           # s de atraso para perceber um golpe
 # dist: onde gosta de ficar; rate: golpes por segundo; block: chance de defender o que viu
 const STYLES := {
-	"boxeador": {"dist": 0.9, "rate": 1.0, "block": 0.5, "counter": 1.0, "w": {&"jab": 4.0, &"cross": 3.0, &"hook": 2.0, &"low_kick": 0.3}},
-	"chutador": {"dist": 0.92, "rate": 1.3, "block": 0.55, "counter": 1.0, "w": {&"jab": 2.0, &"cross": 1.5, &"low_kick": 3.0, &"mid_kick": 2.0, &"high_kick": 1.0}},
-	"pressao": {"dist": 0.82, "rate": 1.2, "block": 0.25, "counter": 1.0, "w": {&"jab": 3.0, &"cross": 2.0, &"hook": 2.0, &"low_kick": 1.0}},
-	"contra-golpeador": {"dist": 0.95, "rate": 0.8, "block": 0.7, "counter": 2.0, "w": {&"jab": 2.0, &"cross": 4.0, &"hook": 1.0, &"low_kick": 1.0}},
+	"boxeador": {"dist": 0.9, "rate": 1.15, "block": 0.55, "counter": 1.0, "clinch": 0.05, "shoot": 0.02, "sprawl": 0.45, "w": {&"jab": 4.0, &"cross": 3.0, &"hook": 2.0, &"low_kick": 0.3}},
+	"chutador": {"dist": 0.92, "rate": 1.3, "block": 0.55, "counter": 1.0, "clinch": 0.03, "shoot": 0.02, "sprawl": 0.45, "w": {&"jab": 2.0, &"cross": 1.5, &"low_kick": 3.0, &"mid_kick": 2.0, &"high_kick": 1.0}},
+	"pressao": {"dist": 0.82, "rate": 1.0, "block": 0.25, "counter": 1.0, "clinch": 0.12, "shoot": 0.06, "sprawl": 0.4, "w": {&"jab": 3.0, &"cross": 2.0, &"hook": 2.0, &"low_kick": 1.0}},
+	"contra-golpeador": {"dist": 0.95, "rate": 0.8, "block": 0.6, "counter": 1.5, "clinch": 0.03, "shoot": 0.03, "sprawl": 0.5, "w": {&"jab": 2.0, &"cross": 4.0, &"hook": 1.0, &"low_kick": 1.0}},
+	"wrestler": {"dist": 0.85, "rate": 0.9, "block": 0.45, "counter": 1.0, "clinch": 0.3, "shoot": 0.3, "sprawl": 0.7, "w": {&"jab": 3.0, &"cross": 2.0, &"hook": 1.0, &"low_kick": 0.5}},
 }
 
 var style: Dictionary
@@ -21,6 +22,8 @@ var _block_left := 0.0
 var _side := 0.0
 var _side_left := 0.0
 var _counter_left := 0.0         # janela logo depois do golpe do outro
+var _shoot_seen := 0.0           # ha quanto tempo a queda do outro esta visivel
+var _tap := 0.0                  # espera entre apertos para escapar
 
 func _init(name: String, seed_value: int) -> void:
 	style = STYLES[name]
@@ -30,6 +33,32 @@ func think(me: Fighter, foe: Fighter, dt: float) -> void:
 	var intent := me.intent
 	intent.move = Vector2.ZERO
 	intent.defense = FighterIntent.Defense.NONE
+	intent.grapple = &""
+	if me.locked:
+		return
+	_tap -= dt
+	# agarrado: fica apertando para escapar
+	if me.mode == Fighter.Mode.GRABBED:
+		if _tap <= 0.0:
+			_tap = 0.45 - 0.25 * style.sprawl
+			intent.grapple = &"clinch"
+		return
+	# segurando: bate com a direita ou derruba
+	if me.mode == Fighter.Mode.CLINCH:
+		if _rng.next_float() < style.shoot * 2.0 * dt:
+			intent.grapple = &"takedown"
+		elif me.technique == &"" and _rng.next_float() < style.rate * dt:
+			me.attack(&"cross")
+		return
+	# viu a queda vindo: sprawl, se perceber a tempo
+	if foe.mode == Fighter.Mode.SHOOT:
+		var antes := _shoot_seen
+		_shoot_seen += dt
+		if antes < REACTION and _shoot_seen >= REACTION and _rng.next_float() < style.sprawl:
+			intent.grapple = &"clinch"
+			return
+	else:
+		_shoot_seen = 0.0
 	if me.locked or me.mode != Fighter.Mode.ACTIVE:
 		return
 	var delta := foe.ragdoll.com() - me.ragdoll.com()
@@ -76,6 +105,13 @@ func think(me: Fighter, foe: Fighter, dt: float) -> void:
 	var rate: float = style.rate * me.stamina.factor() * me.stamina.factor()
 	if _counter_left > 0.0:
 		rate *= style.counter
+	if dist < 1.0 and me.technique == &"" and foe.mode == Fighter.Mode.ACTIVE:
+		if _rng.next_float() < style.shoot * dt:
+			intent.grapple = &"takedown"
+			return
+		if _rng.next_float() < style.clinch * dt:
+			intent.grapple = &"clinch"
+			return
 	if me.technique == &"" and _rng.next_float() < rate * dt:
 		var tech := _pick(dist)
 		if tech != &"":

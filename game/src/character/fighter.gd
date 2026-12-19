@@ -2,7 +2,7 @@
 class_name Fighter
 extends Node3D
 
-enum Mode { ACTIVE, REACT, FALL, GETUP, KO, STAGGER, GRABBED }
+enum Mode { ACTIVE, REACT, FALL, GETUP, KO, STAGGER, GRABBED, CLINCH, SHOOT, SPRAWL }
 
 # locomocao (ajustados por varredura medida, ver tests/tools/sweep_walk.gd)
 var walk_speed := 0.5            # m/s
@@ -64,6 +64,10 @@ var _stagger_time := 0.0
 var _strength := 1.0
 var _walk_t := 0.0              # > 0 andando ou freando: valem os limites de caminhada
 var _shaken := 0.0               # s restantes em que um golpe ou empurrao ainda pode derrubar
+var reach := {}                   # lado -> ponto que o braco busca (grappling)
+var taken_down := false           # no chao por queda, nao por golpe
+var _pull := Vector3.INF
+var _pull_rate := 0.0
 
 func spawn(pos: Vector3, p_yaw: float, layer: int, mask: int) -> void:
 	yaw = p_yaw
@@ -104,7 +108,7 @@ func apply_hit(body: String, impulse: Vector3, force := -1.0) -> void:
 
 ## Cambaleio: todos os musculos fracos, sem obedecer ordem de andar, so passos de recuperacao.
 func stagger(seconds: float) -> void:
-	if mode in [Mode.ACTIVE, Mode.REACT, Mode.STAGGER]:
+	if mode in [Mode.ACTIVE, Mode.REACT, Mode.STAGGER, Mode.CLINCH, Mode.SHOOT, Mode.SPRAWL]:
 		_stagger_time = seconds
 		_enter(Mode.STAGGER)
 
@@ -117,6 +121,24 @@ func release() -> void:
 	if mode == Mode.GRABBED:
 		_enter(Mode.ACTIVE)
 
+## Puxa o centro desejado (usado pelo grappling no tick em que e chamado).
+func pull_home(to: Vector3, rate: float) -> void:
+	_pull = Vector3(to.x, 0, to.z)
+	_pull_rate = rate
+
+func set_mode(m: Mode) -> void:
+	_enter(m)
+
+func sprawl(seconds: float) -> void:
+	_stagger_time = seconds
+	technique = &""
+	_enter(Mode.SPRAWL)
+
+func take_down(clean := true) -> void:
+	taken_down = clean
+	_shaken = 3.0
+	_enter(Mode.FALL)
+
 func knock_out() -> void:
 	if mode == Mode.KO:
 		return
@@ -125,6 +147,8 @@ func knock_out() -> void:
 func _enter(m: Mode) -> void:
 	if m == Mode.ACTIVE and mode in [Mode.GETUP, Mode.REACT]:
 		_strength = 1.0
+	if m == Mode.ACTIVE:
+		taken_down = false
 	mode = m
 	_time = 0.0
 
@@ -135,12 +159,12 @@ func _physics_process(dt: float) -> void:
 	_shaken = maxf(_shaken - dt, 0.0)
 	stamina.tick(dt)
 	damage.tick(dt)
-	if mode != Mode.ACTIVE and mode != Mode.REACT:
+	if mode not in [Mode.ACTIVE, Mode.REACT, Mode.CLINCH]:
 		technique = &""
 	ragdoll.assist_force = 0.0
 	ragdoll.assist_torque = 0.0
 	match mode:
-		Mode.ACTIVE, Mode.REACT, Mode.STAGGER, Mode.GRABBED:
+		Mode.ACTIVE, Mode.REACT, Mode.STAGGER, Mode.GRABBED, Mode.CLINCH, Mode.SHOOT, Mode.SPRAWL:
 			_standing(dt)
 		Mode.FALL:
 			ragdoll.set_strength(0.3)
@@ -199,6 +223,10 @@ func _standing(dt: float) -> void:
 		_fade_strength(0.6 if _time < _stagger_time else 1.0, dt)
 		if _time >= _stagger_time and _strength >= 1.0:   # a perna machucada nunca chega a 1
 			_enter(Mode.ACTIVE)
+	elif mode == Mode.SPRAWL:
+		_fade_strength(1.0, dt)
+		if _time >= _stagger_time:
+			_enter(Mode.ACTIVE)
 	elif mode == Mode.GRABBED:
 		_fade_strength(0.7, dt)
 	else:
@@ -225,7 +253,7 @@ func _standing(dt: float) -> void:
 		_enter(Mode.FALL)
 		return
 
-	var order := intent.move if mode in [Mode.ACTIVE, Mode.REACT] and technique == &"" and not locked else Vector2.ZERO
+	var order := intent.move if mode in [Mode.ACTIVE, Mode.REACT, Mode.CLINCH] and technique == &"" and not locked else Vector2.ZERO
 	var move := _basis() * Vector3(order.x, 0, -order.y) * walk_speed
 	_walk_t = 1.0 if order != Vector2.ZERO else maxf(_walk_t - dt, 0.0)
 	_home += move * dt
@@ -234,6 +262,10 @@ func _standing(dt: float) -> void:
 	# so parado: andando, o ponto de captura fica a frente por definicao e perseguir dispara o corpo
 	if state == Balance.State.STEP and order == Vector2.ZERO:
 		_home = _home.lerp(Vector3(cp.x, 0, cp.y), cp_follow * dt)
+	if _pull != Vector3.INF:
+		_home = _home.lerp(_pull, minf(_pull_rate * dt, 1.0))
+		_walk_t = 1.0
+		_pull = Vector3.INF
 	_home = flat + (_home - flat).limit_length(home_leash)
 	if technique == &"":
 		_step_feet(dt, move)
@@ -242,7 +274,8 @@ func _standing(dt: float) -> void:
 
 	# pose: pernas por IK a partir da pelve desejada, o resto em guarda
 	var pelvis: RigidBody3D = ragdoll.bodies["pelvis"]
-	var want := Vector3(_home.x, _guard_h - 0.01, _home.z)
+	var low: float = {Mode.SHOOT: 0.22, Mode.SPRAWL: 0.16}.get(mode, 0.0)
+	var want := Vector3(_home.x, _guard_h - 0.01 - low, _home.z)
 	var hip_frame := Transform3D(_basis() * Basis(Vector3.RIGHT, 0.0), pelvis.global_position + (want - pelvis.global_position).limit_length(0.1))
 	var pose := PoseLibrary.guard()
 	for s in STANCE:
@@ -253,6 +286,7 @@ func _standing(dt: float) -> void:
 			foot.y += sin(u * PI) * STEP_HEIGHT
 		PoseLibrary.leg_ik(pose, s, hip_frame, foot, yaw)
 	_combat_pose(pose, hip_frame, dt)
+	_grapple_pose(pose, hip_frame)
 	ragdoll.target = pose
 	ragdoll.drive(pose, dt)
 
@@ -331,7 +365,10 @@ func _get_up(dt: float) -> void:
 
 ## Comeca um golpe se o lutador estiver livre.
 func attack(tech: StringName, level := -1, side := "") -> bool:
-	if locked or not Techniques.DATA.has(tech) or technique != &"" or mode != Mode.ACTIVE:
+	if locked or not Techniques.DATA.has(tech) or technique != &"" or mode not in [Mode.ACTIVE, Mode.CLINCH]:
+		return false
+	# no clinch a mao esquerda esta na nuca: so socos com a direita
+	if mode == Mode.CLINCH and (Techniques.DATA[tech].limb != "arm" or Techniques.DATA[tech].side != "r"):
 		return false
 	_data = Techniques.DATA[tech].duplicate()
 	if level >= 0:
@@ -347,7 +384,7 @@ func attack(tech: StringName, level := -1, side := "") -> bool:
 	return true
 
 func can_hit() -> bool:
-	if technique == &"" or _connected or locked or mode not in [Mode.ACTIVE, Mode.REACT]:
+	if technique == &"" or _connected or locked or mode not in [Mode.ACTIVE, Mode.REACT, Mode.CLINCH]:
 		return false
 	var d := _data
 	return _frame >= d.startup - 5 and _frame <= d.startup + d.active + 3
@@ -378,6 +415,8 @@ func receive_hit(body: String, region: String, impulse: Vector3, j: float, quali
 		knock_out()
 		return dmg
 	apply_hit(body, impulse, j)
+	if mode == Mode.SHOOT and region == "head":
+		stagger(0.5)
 	if damage.body >= 100.0:
 		damage.body = 40.0
 		_enter(Mode.FALL)
@@ -410,8 +449,20 @@ func _combat_pose(pose: Dictionary, root: Transform3D, dt: float) -> void:
 		pose["uarm_l"] = PoseLibrary.q(0, -65)
 		pose["farm_r"] = PoseLibrary.q(10)
 		pose["farm_l"] = PoseLibrary.q(10)
-	elif intent.defense != FighterIntent.Defense.NONE:
+	elif intent.defense != FighterIntent.Defense.NONE and reach.is_empty():
 		Strike.block(pose, intent.defense == FighterIntent.Defense.BLOCK_HIGH)
+
+## Tronco baixo na queda e no sprawl; bracos buscam o ponto pedido.
+func _grapple_pose(pose: Dictionary, root: Transform3D) -> void:
+	if mode == Mode.SHOOT or mode == Mode.SPRAWL:
+		pose["abdomen"] = PoseLibrary.q(-30 if mode == Mode.SHOOT else -40, 0, 0, "up")
+		pose["chest"] = PoseLibrary.q(-20, 0, 0, "up")
+	if reach.is_empty():
+		return
+	var chest: Transform3D = PoseLibrary.fk(pose, root)["chest"]
+	for s in reach:
+		if not (technique != &"" and _data.limb == "arm" and _data.side == s):
+			PoseLibrary.arm_ik(pose, s, chest, reach[s])
 
 ## Volta ao canto para um novo round. Teleporte: so entre rounds.
 func reset(pos: Vector3, p_yaw: float) -> void:
@@ -421,6 +472,9 @@ func reset(pos: Vector3, p_yaw: float) -> void:
 	locked = false
 	_time = 0.0
 	_shaken = 0.0
+	taken_down = false
+	reach = {}
+	_pull = Vector3.INF
 	_walk_t = 0.0
 	_strength = 1.0
 	_react_chain = []

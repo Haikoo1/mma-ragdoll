@@ -1,9 +1,9 @@
 ## A luta na tela: voce (azul) contra a IA. Argumento "-- shot" salva uma captura e fecha.
 extends Node3D
 
-const HELP := "WASD anda | J jab | I direto | Shift+J gancho | K/L chutes (Ctrl corpo, Shift+Ctrl perna) | Espaco bloqueia
-1 boxeador  2 chutador  3 pressao  4 contra-golpeador  0 boneco parado | R recomeca"
-const KEYS := {KEY_1: "boxeador", KEY_2: "chutador", KEY_3: "pressao", KEY_4: "contra-golpeador", KEY_0: ""}
+const HELP := "WASD anda | J jab | I direto | Shift+J gancho | K/L chutes (Ctrl corpo, Shift+Ctrl perna) | Espaco bloqueia | E clinch (apertar de novo escapa) | S+E queda (E defende)
+1 boxeador  2 chutador  3 pressao  4 contra-golpeador  5 wrestler  0 boneco parado | R recomeca"
+const KEYS := {KEY_1: "boxeador", KEY_2: "chutador", KEY_3: "pressao", KEY_4: "contra-golpeador", KEY_5: "wrestler", KEY_0: ""}
 
 static var style := "boxeador"   # adversario; "" = boneco parado. Sobrevive ao recomeco.
 const NAMES := {&"jab": "jab", &"cross": "direto", &"hook": "gancho", &"low_kick": "chute baixo", &"mid_kick": "chute medio", &"high_kick": "chute alto"}
@@ -37,6 +37,7 @@ func _ready() -> void:
 	_tint(player, Color(0.25, 0.45, 0.9))
 	_tint(dummy, Color(0.85, 0.3, 0.25))
 	fight.combat.hit.connect(_on_hit)
+	fight.combat.grappling.takedown.connect(func(f): _last = "queda de %s" % ("voce" if f == player else "adversario"))
 	if "shot" in OS.get_cmdline_user_args():
 		_shot()
 
@@ -118,7 +119,7 @@ func _update_hud() -> void:
 	var resting := fight.state == Match.State.REST
 	var left := maxf((fight.rest_time if resting else fight.round_time) - fight.clock, 0.0)
 	_top.text = "%s %d/%d   %d:%02d\n%s\n%s" % ["proximo round" if resting else "round", fight.round_number + (1 if resting else 0), fight.rounds, int(left) / 60, int(left) % 60,
-		style if style != "" else "boneco parado", _last]
+		style if style != "" else "boneco parado", _grapple_text() if _grapple_text() != "" else _last]
 	match fight.state:
 		Match.State.FIGHT:
 			_banner.text = ""
@@ -128,6 +129,15 @@ func _update_hud() -> void:
 			var who := "empate" if fight.winner == null else ("voce venceu" if fight.winner == player else "voce perdeu")
 			var cards := ", ".join(fight.cards.map(func(c): return "%d-%d" % [c[0], c[1]]))
 			_banner.text = "%s por %s\n%s\nR recomeca" % [who, fight.method, cards]
+
+func _grapple_text() -> String:
+	var g := fight.combat.grappling
+	if g.state != Grappling.State.CLINCH:
+		return ""
+	var onde := " na grade" if g.against_cage() else ""
+	if g.holder == player:
+		return "clinch%s: I soco, S solta, S+E queda" % onde
+	return "agarrado%s: aperte E  %d%%" % [onde, int(g.escape * 100.0)]
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if fight == null or not event.pressed or event.echo:

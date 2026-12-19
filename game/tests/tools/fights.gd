@@ -25,14 +25,19 @@ func _run() -> void:
 		var brains := [Brain.new(pair[0], n * 2 + 1), Brain.new(pair[1], n * 2 + 2)]
 		var hits := [0]
 		m.combat.hit.connect(func(_h): hits[0] += 1)
+		var td := [0]
+		m.combat.grappling.takedown.connect(func(_f): td[0] += 1)
 		var ticks := 0
 		while m.state != Match.State.OVER and ticks < 14000:
 			brains[0].think(m.a, m.b, 1.0 / 120.0)
 			brains[1].think(m.b, m.a, 1.0 / 120.0)
 			await physics_frame
 			ticks += 1
+		for f in [m.a, m.b]:
+			for x in f.ragdoll.faults.slice(0, 3):
+				print("FAULT %d %s|%s %s" % [n, pair[0], pair[1], x])
 		var won := "empate" if m.winner == null else str(pair[0] if m.winner == m.a else pair[1])
 		var method: String = m.method if m.state == Match.State.OVER else "TRAVOU"
-		print("FIGHT %d %s|%s vence=%s por=%s acertos=%d falhas=%d" % [n, pair[0], pair[1], won, method, hits[0], m.a.ragdoll.faults.size() + m.b.ragdoll.faults.size()])
+		print("FIGHT %d %s|%s vence=%s por=%s quedas=%d acertos=%d falhas=%d" % [n, pair[0], pair[1], won, method, td[0], hits[0], m.a.ragdoll.faults.size() + m.b.ragdoll.faults.size()])
 		arena.free()
 	quit()

@@ -9,6 +9,7 @@ const MIN_SPEED := 1.0           # m/s de aproximacao para contar como golpe
 
 var _pairs: Array = []
 var _found: Array = []           # acertos do tick, aplicados depois de olhar os dois lados
+var grappling: Grappling          # do ultimo par adicionado (a luta tem um so)
 var _vel := {}                   # corpo -> velocidades dos ultimos passos (mais nova no fim)
 
 func _init() -> void:
@@ -19,6 +20,8 @@ func add_pair(a: Fighter, b: Fighter) -> void:
 	_pairs.append([b, a])
 	a.opponent = b
 	b.opponent = a
+	grappling = Grappling.new(a, b)
+	add_child(grappling)
 
 func _physics_process(_dt: float) -> void:
 	for p in _pairs:
@@ -88,3 +91,5 @@ func _resolve(a: Fighter, d: Fighter) -> void:
 func clear_history() -> void:
 	_vel.clear()
 	_found.clear()
+	if grappling:
+		grappling.clear()
