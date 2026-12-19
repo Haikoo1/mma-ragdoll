@@ -1,7 +1,7 @@
 ## A luta na tela: voce (azul) contra a IA. Argumento "-- shot" salva uma captura e fecha.
 extends Node3D
 
-const HELP := "WASD anda | J jab | I direto | Shift+J gancho | K/L chutes (Ctrl corpo, Shift+Ctrl perna) | Espaco bloqueia | E clinch (apertar de novo escapa) | S+E queda (E defende)
+const HELP := "WASD anda | J jab | I direto | Shift+J gancho | K/L chutes (Ctrl corpo, Shift+Ctrl perna) | Espaco bloqueia | E clinch/avancar/defender | S+E queda/levantar | Shift+E finalizar
 1 boxeador  2 chutador  3 pressao  4 contra-golpeador  5 wrestler  0 boneco parado | R recomeca"
 const KEYS := {KEY_1: "boxeador", KEY_2: "chutador", KEY_3: "pressao", KEY_4: "contra-golpeador", KEY_5: "wrestler", KEY_0: ""}
 
@@ -132,6 +132,15 @@ func _update_hud() -> void:
 
 func _grapple_text() -> String:
 	var g := fight.combat.grappling
+	var chao := fight.combat.ground
+	if chao.state != Ground.State.NONE:
+		var lugar := "%s %s" % [GroundPoses.NAMES[chao.pos], "por cima" if chao.top == player else "por baixo"]
+		if chao.state == Ground.State.SUB:
+			return "%s: %s %d%%  %s" % [lugar, chao.submission, int(chao.progress * 100.0), "" if chao.actor == player else "aperte E!"]
+		if chao.state != Ground.State.HOLD and chao.actor != player:
+			return "%s: aperte E para defender" % lugar
+		var sobe := ", S+E levanta" if chao.top == player or chao.pos in [GroundPoses.Pos.GUARD, GroundPoses.Pos.HALF] else ""
+		return "%s: E %s%s%s%s" % [lugar, "avanca" if chao.top == player else "escapa", ", J/I soco" if chao.top == player else ", Espaco defende", sobe, ", Shift+E finaliza" if (Ground.SUBS_TOP if chao.top == player else Ground.SUBS_BOTTOM).has(chao.pos) else ""]
 	if g.state != Grappling.State.CLINCH:
 		return ""
 	var onde := " na grade" if g.against_cage() else ""

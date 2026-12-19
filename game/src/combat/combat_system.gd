@@ -10,6 +10,7 @@ const MIN_SPEED := 1.0           # m/s de aproximacao para contar como golpe
 var _pairs: Array = []
 var _found: Array = []           # acertos do tick, aplicados depois de olhar os dois lados
 var grappling: Grappling          # do ultimo par adicionado (a luta tem um so)
+var ground: Ground
 var _vel := {}                   # corpo -> velocidades dos ultimos passos (mais nova no fim)
 
 func _init() -> void:
@@ -22,6 +23,10 @@ func add_pair(a: Fighter, b: Fighter) -> void:
 	b.opponent = a
 	grappling = Grappling.new(a, b)
 	add_child(grappling)
+	ground = Ground.new(a, b, self)
+	add_child(ground)
+	grappling.takedown.connect(ground.after_takedown)
+	grappling.ground = ground
 
 func _physics_process(_dt: float) -> void:
 	for p in _pairs:
@@ -87,9 +92,20 @@ func _resolve(a: Fighter, d: Fighter) -> void:
 			if region != "arm":
 				return
 
+## Soco no chao, medido pela distancia (os corpos nao colidem la).
+func ground_hit(a: Fighter, d: Fighter, region: String, v: float, quality: float) -> void:
+	var body := "head" if region == "head" else "farm_l"
+	var tech: Dictionary = Techniques.DATA[a.technique]
+	var m_t: float = d.ragdoll.bodies[body].mass
+	var j: float = (1.0 + RESTITUTION) * tech.mass * m_t / (tech.mass + m_t) * v * a.stamina.factor()
+	_found.append({"technique": a.technique, "body": body, "region": region, "speed": v, "impulse": j,
+		"push": Vector3.DOWN * j * 0.5, "quality": quality, "attacker": a, "defender": d})
+
 ## Depois de teleportar os lutadores, as velocidades guardadas nao valem mais.
 func clear_history() -> void:
 	_vel.clear()
 	_found.clear()
 	if grappling:
 		grappling.clear()
+	if ground:
+		ground.clear()

@@ -223,3 +223,27 @@ func _watchdog() -> void:
 		var c: Vector3 = bodies[n].global_transform * (j[1] - RigSpec.BODIES[n][2])
 		if a.distance_to(c) > 0.05:
 			faults.append("junta " + n)
+
+## Leva pelve e torax para onde a pose pede no mundo (posicoes de chao), com teto de forca.
+func hold(root: Transform3D, pose: Dictionary, gain: float) -> void:
+	var want := PoseLibrary.fk(pose, root)
+	var weight := total_mass * Balance.G
+	var sum := 0.0
+	var twist := 0.0
+	for n in ["pelvis", "chest"]:
+		var b: RigidBody3D = bodies[n]
+		var t: Transform3D = want[n]
+		var f := ((t.origin - b.global_position) * 2500.0 - b.linear_velocity * 250.0 + Vector3(0, weight * 0.4, 0)).limit_length(weight * 0.7) * gain
+		b.apply_central_force(f)
+		sum += f.length()
+		var d := (t.basis * b.global_basis.inverse()).get_rotation_quaternion()
+		if d.w < 0.0:
+			d = -d
+		var tq := Vector3.ZERO
+		if d.get_angle() > 0.001:
+			tq = d.get_axis() * d.get_angle() * 300.0
+		tq = (tq - b.angular_velocity * 30.0).limit_length(250.0) * gain
+		b.apply_torque(tq)
+		twist += tq.length()
+	assist_force = sum / weight
+	assist_torque = twist

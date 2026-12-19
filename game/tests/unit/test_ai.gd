@@ -54,3 +54,30 @@ func test_wrestler_tenta_agarrar_e_derrubar() -> void:
 		await tree.physics_frame
 	check(quedas[0] >= 1, "nenhuma queda em 30 s")
 	arena.free()
+
+func test_ia_trabalha_no_chao() -> void:
+	var arena := Arena.new()
+	tree.root.add_child(arena)
+	var m := Match.new()
+	m.round_time = 600.0
+	arena.add_child(m)
+	await physics_frames(30)
+	m.a.reset(Vector3(0, 0, 0.4), 0.0)
+	m.b.reset(Vector3(0, 0, -0.4), PI)
+	await physics_frames(60)
+	var ia := Brain.new("wrestler", 5)
+	var ib := Brain.new("pressao", 6)
+	m.combat.ground.begin(m.a, m.b, GroundPoses.Pos.GUARD)
+	var vistas := {}
+	var socos := [0]
+	m.combat.hit.connect(func(_h): socos[0] += 1)
+	for i in 3600:
+		ia.think(m.a, m.b, 1.0 / 120.0)
+		ib.think(m.b, m.a, 1.0 / 120.0)
+		await tree.physics_frame
+		if m.combat.ground.state != Ground.State.NONE:
+			vistas["%d %d" % [m.combat.ground.pos, m.combat.ground.state]] = true
+	check(vistas.size() >= 3, "so viu %s" % [vistas.keys()])
+	check(socos[0] > 0, "nenhum soco no chao")
+	eq(m.a.ragdoll.faults.size() + m.b.ragdoll.faults.size(), 0)
+	arena.free()

@@ -26,6 +26,7 @@ var escape := 0.0                # 1 = escapou
 var _cooldown := {}
 var _prev := {}
 var _back := 0.0
+var ground: Ground                # enquanto o chao nao devolver a colisao, ninguem agarra
 
 func _init(p_a: Fighter, p_b: Fighter) -> void:
 	a = p_a
@@ -76,7 +77,9 @@ func _physics_process(dt: float) -> void:
 
 ## Os dois no mesmo tick: queda vence clinch; iguais, quem tem mais gas; empate, ninguem.
 func _open(edge: Dictionary) -> void:
-	var who: Array = [a, b].filter(func(f): return edge[f] and f.mode == Fighter.Mode.ACTIVE and f.technique == &"" and _cooldown[f] <= 0.0)
+	if ground and ground.masked():
+		return
+	var who: Array = [a, b].filter(func(f): return edge[f] and f.intent.grapple != &"submit" and f.mode == Fighter.Mode.ACTIVE and f.technique == &"" and _cooldown[f] <= 0.0)
 	if who.size() == 2:
 		var score := func(f): return (2.0 if f.intent.grapple == &"takedown" else 0.0) + f.stamina.factor()
 		if is_equal_approx(score.call(a), score.call(b)):

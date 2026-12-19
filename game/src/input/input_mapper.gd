@@ -37,7 +37,7 @@ func map(s: InputState, tick: int) -> FighterIntent:
 	if s.pressed.get("block", false):
 		i.defense = FighterIntent.Defense.BLOCK_LOW if low else FighterIntent.Defense.BLOCK_HIGH
 	if s.pressed.get("grapple", false):
-		i.grapple = &"takedown" if low else &"clinch"
+		i.grapple = &"submit" if mod_a else (&"takedown" if low else &"clinch")
 	return i
 
 ## Chamar quando o golpe do buffer for aceito.

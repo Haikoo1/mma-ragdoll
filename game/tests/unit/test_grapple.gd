@@ -75,10 +75,15 @@ func test_queda_sem_defesa_derruba_e_nao_conta_como_knockdown() -> void:
 	await setup()
 	await aperta(m.a, &"takedown", Vector2(0, -1))
 	await physics_frames(150)
-	check(m.b.taken_down and m.b.mode in [Fighter.Mode.FALL, Fighter.Mode.GETUP], "modo %d" % m.b.mode)
+	check(m.b.taken_down and m.b.mode in [Fighter.Mode.FALL, Fighter.Mode.GROUND], "modo %d" % m.b.mode)
 	eq(m.knockdowns[m.a], 0)
 	check(m.damage_done[m.a] > 0.0, "queda nao pontuou")
 	check(m.a.mode != Fighter.Mode.FALL, "quem derrubou caiu")
+	await physics_frames(300)
+	eq(m.b.mode, Fighter.Mode.GROUND)
+	m.a.intent.grapple = &"takedown"   # quem derrubou levanta
+	await physics_frames(3)
+	m.a.intent.grapple = &""
 	await physics_frames(900)
 	eq(m.b.mode, Fighter.Mode.ACTIVE)
 	check(not m.b.taken_down, "marca de queda ficou")

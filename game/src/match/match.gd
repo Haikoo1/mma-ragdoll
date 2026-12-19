@@ -43,6 +43,7 @@ func _ready() -> void:
 	b.look_at_target = a.ragdoll.bodies["pelvis"]
 	combat.hit.connect(func(h): damage_done[h.attacker] += h.damage)
 	combat.grappling.takedown.connect(func(f): damage_done[f] += TAKEDOWN_POINTS)
+	combat.ground.finished.connect(_finish)
 	_clear_round()
 
 func _clear_round() -> void:
