@@ -44,7 +44,7 @@ func _physics_process(_dt: float) -> void:
 
 func _apply(h: Dictionary) -> void:
 	(h.attacker as Fighter).ragdoll.bodies["chest"].apply_central_impulse(-h.push)
-	h.damage = (h.defender as Fighter).receive_hit(h.body, h.region, h.push, h.impulse, h.quality)
+	h.damage = (h.defender as Fighter).receive_hit(h.body, h.region, h.push, h.impulse, h.quality * (h.attacker as Fighter).power)
 	hit.emit(h)
 
 static func region_of(body: String) -> String:

@@ -81,7 +81,7 @@ func _open(edge: Dictionary) -> void:
 		return
 	var who: Array = [a, b].filter(func(f): return edge[f] and f.intent.grapple != &"submit" and f.mode == Fighter.Mode.ACTIVE and f.technique == &"" and _cooldown[f] <= 0.0)
 	if who.size() == 2:
-		var score := func(f): return (2.0 if f.intent.grapple == &"takedown" else 0.0) + f.stamina.factor()
+		var score := func(f): return (2.0 if f.intent.grapple == &"takedown" else 0.0) + f.grapple_skill()
 		if is_equal_approx(score.call(a), score.call(b)):
 			_cooldown[a] = 0.5
 			_cooldown[b] = 0.5
@@ -138,7 +138,7 @@ func _clinch(dt: float, edge: Dictionary) -> void:
 	_back = _back + dt if holder.intent.move.y < -0.5 and holder.intent.grapple == &"" else 0.0
 	var cage := against_cage()
 	if edge[held]:
-		escape += 0.35 * held.stamina.factor() * (0.5 if cage else 1.0)
+		escape += 0.35 * held.grapple_skill() * (0.5 if cage else 1.0)
 	escape = maxf(escape - 0.15 * dt, 0.0)
 	if escape >= 1.0 or _back > 0.3 or time > MAX_HOLD or d.length() > BREAK_DIST:
 		var apart := d.normalized() * 18.0
@@ -172,7 +172,7 @@ func _shoot(edge: Dictionary) -> void:
 	var legs: Vector3 = (held.ragdoll.bodies["thigh_l"].global_position + held.ragdoll.bodies["thigh_r"].global_position) * 0.5
 	holder.reach = {"l": legs, "r": legs}
 	var can_defend := held.mode in [Fighter.Mode.ACTIVE, Fighter.Mode.REACT]
-	if edge[held] and can_defend and held.stamina.factor() >= holder.stamina.factor() - 0.15:
+	if edge[held] and can_defend and held.grapple_skill() >= holder.grapple_skill() - 0.15:
 		held.stamina.spend(5.0)
 		held.sprawl(0.6)
 		holder.taken_down = true   # tentou e levou sprawl: se cair, nao foi golpe

@@ -10,9 +10,12 @@ Jogo 3D de MMA em que o corpo do lutador é físico o tempo todo: os músculos s
 - Lutas completas: três rounds, árbitro, placar por round, decisão, nocaute e nocaute técnico.
 - Clinch (também contra a grade), escape, soco no clinch, queda e defesa de queda (sprawl).
 - Luta no chão: guarda, meia-guarda, lateral, montada e costas, com passagem, escape, raspagem, golpes de cima, levantada e quatro finalizações (mata-leão, armlock, triângulo e guilhotina).
+- Modelo de lutador, arena com público, sons, três ângulos de câmera e replay em câmera lenta.
+- Modo carreira: camp, treino, lesões, ranking, três organizações, idade e aposentadoria, com progresso salvo.
+- Menu com luta rápida, carreira e ajustes.
 - Adversário com cinco estilos: boxeador, chutador, pressão, contra-golpeador e wrestler.
 
-É um protótipo: o visual é de blocos, não há menu nem som, e as transições no chão ainda são simples. Os golpes são mais lentos que os de verdade.
+É um protótipo: o visual é simples e gerado pelo próprio jogo, e as transições no chão ainda são simples (são movimentos do próprio corpo, sem animação capturada). Os golpes são mais lentos que os de verdade.
 
 ## Feito com
 
@@ -30,6 +33,8 @@ Godot 4.8 com a física Jolt, em GDScript.
 | E | em pé: clinch, escapar e defender queda. No chão: avançar (por cima), escapar (por baixo) e defender |
 | S + E | tentar a queda; no chão, levantar |
 | Shift + E | no chão, tentar finalizar |
+| C | trocar a câmera |
+| Esc | voltar ao menu |
 | 1 a 5 | escolher o estilo do adversário |
 | 0 | adversário parado, para treinar |
 | R | começar outra luta |

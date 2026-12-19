@@ -183,7 +183,7 @@ func _hold(edge: Dictionary) -> void:
 					return
 
 func _resists(f: Fighter) -> bool:
-	return f.stamina.factor() >= actor.stamina.factor() - 0.15
+	return f.grapple_skill() >= actor.grapple_skill() - 0.15
 
 func _move(edge: Dictionary) -> void:
 	var other := _other(actor)
@@ -229,10 +229,10 @@ func _move(edge: Dictionary) -> void:
 
 func _sub(dt: float, edge: Dictionary) -> void:
 	var other := _other(actor)
-	progress += 0.3 * actor.stamina.factor() * dt
+	progress += 0.3 * actor.stamina.factor() * actor.bjj * dt
 	if edge[other] and _cooldown[other] <= 0.0:
 		_cooldown[other] = 0.25   # apertar mais rapido que isso nao conta
-		progress -= 0.11 * other.stamina.factor()
+		progress -= 0.11 * other.stamina.factor() * other.bjj
 		other.stamina.spend(1.5)
 	actor.stamina.spend(4.0 * dt)
 	_animate_sub(other)

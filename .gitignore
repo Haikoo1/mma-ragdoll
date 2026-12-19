@@ -3,3 +3,4 @@ p0_spike/out/
 *.tmp
 .DS_Store
 Thumbs.db
+build/

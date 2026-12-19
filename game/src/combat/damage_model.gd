@@ -12,11 +12,12 @@ var wear := 0.0                  # acumulado na luta, baixa o limiar
 var body := 0.0
 var legs := {"l": 0.0, "r": 0.0}
 var knocked_out := false
+var toughness := 1.0             # queixo
 
 ## region: "head", "body", "leg_l", "leg_r" ou "arm". Devolve o dano causado.
 func apply(region: String, impulse: float, quality: float) -> float:
 	var kind := region.get_slice("_", 0)
-	var dmg: float = impulse * quality * PER_NS[kind]
+	var dmg: float = impulse * quality * PER_NS[kind] / toughness
 	match kind:
 		"head":
 			trauma += dmg

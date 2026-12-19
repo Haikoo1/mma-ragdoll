@@ -2,7 +2,7 @@
 extends Node3D
 
 const HELP := "WASD anda | J jab | I direto | Shift+J gancho | K/L chutes (Ctrl corpo, Shift+Ctrl perna) | Espaco bloqueia\nE clinch/avancar/defender | S+E queda/levantar | Shift+E finalizar
-1 boxeador  2 chutador  3 pressao  4 contra-golpeador  5 wrestler  0 boneco parado | R recomeca | C camera"
+1 boxeador  2 chutador  3 pressao  4 contra-golpeador  5 wrestler  0 boneco parado | R recomeca | C camera | Esc menu"
 const KEYS := {KEY_1: "boxeador", KEY_2: "chutador", KEY_3: "pressao", KEY_4: "contra-golpeador", KEY_5: "wrestler", KEY_0: ""}
 
 static var style := "boxeador"   # adversario; "" = boneco parado. Sobrevive ao recomeco.
@@ -12,6 +12,7 @@ var fight: Match
 var player: Fighter
 var dummy: Fighter
 
+var opponent_style := ""
 var _brain: Brain
 var _clock := SimClock.new()
 var _mapper := InputMapper.new()
@@ -21,6 +22,7 @@ var _help := Label.new()
 var _banner := Label.new()
 var _bars: Array = []            # por lutador: {cabeca, corpo, pernas, explosao}
 var _last := ""
+var _in_career := false
 var _sound := SoundBank.new()
 var _replay := Replay.new()
 var _replay_tag := Label.new()
@@ -36,11 +38,18 @@ func _ready() -> void:
 	_build_hud()
 	await get_tree().physics_frame   # ver ActiveRagdoll.build
 	fight = Match.new()
+	fight.round_time = Session.settings.round_time
 	add_child(fight)
+	opponent_style = style
 	player = fight.a
 	dummy = fight.b
 	FighterSkin.dress(player, FighterSkin.LOOKS[0])
 	FighterSkin.dress(dummy, FighterSkin.LOOKS[1])
+	if Session.career_fight and Session.career:
+		_in_career = true
+		opponent_style = Session.career.opponent().style
+		player.set_attributes(Session.career.fight_attrs())
+		dummy.set_attributes(Session.career.opponent().attrs)
 	_replay.track([player, dummy])
 	fight.finished.connect(_on_finished)
 	_sound.play("bell")
@@ -94,11 +103,26 @@ func _build_hud() -> void:
 	_help.grow_vertical = Control.GROW_DIRECTION_BEGIN   # a segunda linha cresce para cima
 	_help.offset_top = _help.offset_bottom - 52.0
 
+## Luta de carreira: grava o resultado na hora em que acaba.
+func _record(winner: Fighter, method: String) -> void:
+	if not (Session.career_fight and Session.career):
+		return
+	Session.career_fight = false
+	Session.career.apply_result(0 if winner == null else (1 if winner == player else -1), method)
+	Session.career.save(Session.save_path)
+
+func _leave() -> void:
+	Session.career_fight = false   # sair no meio deixa a luta marcada na carreira
+	if not _in_career:
+		Session.career = null
+	get_tree().change_scene_to_file("res://scenes/menu.tscn")
+
 ## Nocaute e finalizacao ganham replay em camera lenta.
 func _on_finished(winner: Fighter, method: String) -> void:
 	_sound.play("bell")
 	_sound.hit("cheer", 60.0)
-	if method == "decisao" or winner == null:
+	_record(winner, method)
+	if method == "decisao" or winner == null or not Session.settings.replay:
 		return
 	await get_tree().create_timer(1.8, true, true).timeout
 	if is_inside_tree():
@@ -119,9 +143,9 @@ func _physics_process(delta: float) -> void:
 	# o golpe fica no buffer do mapper ate o lutador aceitar ou o prazo vencer
 	if i.technique != &"" and player.attack(Techniques.from_input(i.technique, i.level), i.level, "l" if i.technique == &"lead_kick" else ""):
 		_mapper.consume()
-	if style != "":
+	if opponent_style != "":
 		if _brain == null:
-			_brain = Brain.new(style, Time.get_ticks_usec())
+			_brain = Brain.new(opponent_style, Time.get_ticks_usec())
 		_brain.think(dummy, player, delta)
 	if fight.state == Match.State.FIGHT and (fight.round_number != _round_heard or _was_state == Match.State.REST):
 		_round_heard = fight.round_number
@@ -148,7 +172,7 @@ func _update_hud() -> void:
 	var resting := fight.state == Match.State.REST
 	var left := maxf((fight.rest_time if resting else fight.round_time) - fight.clock, 0.0)
 	_top.text = "%s %d/%d   %d:%02d\n%s\n%s" % ["proximo round" if resting else "round", fight.round_number + (1 if resting else 0), fight.rounds, int(left) / 60, int(left) % 60,
-		style if style != "" else "boneco parado", _grapple_text() if _grapple_text() != "" else _last]
+		opponent_style if opponent_style != "" else "boneco parado", _grapple_text() if _grapple_text() != "" else _last]
 	match fight.state:
 		Match.State.FIGHT:
 			_banner.text = ""
@@ -157,7 +181,7 @@ func _update_hud() -> void:
 		Match.State.OVER:
 			var who := "empate" if fight.winner == null else ("voce venceu" if fight.winner == player else "voce perdeu")
 			var cards := ", ".join(fight.cards.map(func(c): return "%d-%d" % [c[0], c[1]]))
-			_banner.text = "%s por %s\n%s\nR recomeca" % [who, fight.method, cards]
+			_banner.text = "%s por %s\n%s\n%s" % [who, fight.method, cards, "Esc volta para a carreira" if _in_career else "R recomeca | Esc menu"]
 
 func _grapple_text() -> String:
 	var g := fight.combat.grappling
@@ -185,6 +209,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		_last = "camera: %s" % _cam.cycle()
 	elif key == KEY_ENTER and _replay.playing:
 		_replay.stop()
+	elif key == KEY_ESCAPE:
+		_leave()
+	elif _in_career:
+		return   # luta de carreira nao recomeca nem troca de adversario
 	elif KEYS.has(key):
 		style = KEYS[key]
 		get_tree().reload_current_scene()

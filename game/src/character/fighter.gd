@@ -41,6 +41,11 @@ var look_at_target: Node3D       # se houver, o lutador encara
 var opponent: Fighter
 var damage := DamageModel.new()
 var stamina := Stamina.new()
+# atributos (1.0 = 50, o neutro)
+var power := 1.0
+var speed := 1.0
+var wrestling := 1.0
+var bjj := 1.0
 var technique: StringName = &""    # golpe em andamento
 var _frame := 0.0                 # frame 60 Hz do golpe
 var _connected := false
@@ -85,6 +90,19 @@ func spawn(pos: Vector3, p_yaw: float, layer: int, mask: int) -> void:
 	for s in STANCE:
 		PoseLibrary.leg_ik(pose, s, hips, _plant[s], yaw)
 	ragdoll.build(pos, yaw, layer, mask, pose)
+
+## Atributos de 0 a 100 (carreira). 50 e o neutro.
+func set_attributes(a: Dictionary) -> void:
+	var m := func(k: String, span: float) -> float: return 1.0 + (float(a.get(k, 50)) - 50.0) / 50.0 * span
+	power = m.call("power", 0.25)
+	speed = m.call("striking", 0.12)
+	wrestling = m.call("wrestling", 0.25)
+	bjj = m.call("bjj", 0.3)
+	stamina.recovery = m.call("cardio", 0.35)
+	damage.toughness = m.call("chin", 0.25)
+
+func grapple_skill() -> float:
+	return stamina.factor() * wrestling
 
 ## Empurrao: impulso repartido no tronco pela massa.
 func push(impulse: Vector3) -> void:
@@ -458,7 +476,7 @@ func _aim_point() -> Vector3:
 func _combat_pose(pose: Dictionary, root: Transform3D, dt: float) -> void:
 	if technique != &"":
 		var d := _data
-		_frame += dt * 60.0 * stamina.factor()
+		_frame += dt * 60.0 * stamina.factor() * speed
 		if _frame >= d.startup + d.active + d.recovery:
 			technique = &""
 		elif d.limb == "arm":
